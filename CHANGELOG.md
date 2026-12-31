@@ -25,5 +25,7 @@ The first version, [0.1.0](#010---not-released-yet), has not been released yet.
   invoices of a project and of a customer, the expected payments with what they replace, example data, and export and import.
 - **From other apps**: customers from several apps, items of price lists, projects with their hourly rate, and approved billable hours.
   The same hours are on one live invoice, and they are checked again before issuing.
+- The example data tells the same story as that of the other apps of Business Suite: the seller is Esimerkki Oy (Example Ltd), and the
+  draft for the first part of the club room renovation links to its quotation, project and customer.
 - **Isolated mode** without any outbound connections.
 - SQLite and PostgreSQL, Finnish and English, light and dark theme.

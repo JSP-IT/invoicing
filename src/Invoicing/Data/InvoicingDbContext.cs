@@ -230,7 +230,7 @@ public class InvoicingDbContext(DbContextOptions options) : DbContext(options)
         reference.Property(r => r.App).HasMaxLength(40);
         reference.Property(r => r.Id).HasMaxLength(80);
         reference.Property(r => r.Title).HasMaxLength(200);
-        reference.Property(r => r.Url).HasMaxLength(500);
+        reference.Property(r => r.Url).HasMaxLength(RecordRef.UrlMaxLength);
         reference.Ignore(r => r.IsSet);
     }
 
