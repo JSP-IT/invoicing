@@ -165,9 +165,11 @@ and the customer number, the VAT ID and the payment term of the register.
 
 ## Invoices of a customer
 
-`GET /api/suite/customer-records?customer=customer:12&businessId=1234567-8&limit=20`. `customer` is an id of Customer
-Management. `businessId` is optional and finds invoices that have the same business ID but no link. `limit` is 1 to 50, by
-default 20.
+`GET /api/suite/customer-records?customer=customer:12&businessId=1234567-8&refs=quotation-calculator/customer:3&limit=20`.
+`customer` is an id of Customer Management. `businessId` is optional and finds invoices that have the same business ID but no
+link. `refs` is optional: the other records that Customer Management knows to be the same customer, as `<app>/<id>` separated by
+commas, at most 50. It finds the invoices of this app's customer of that id (`invoicing/customer:5`), and those whose customer
+came from that record of another app. A name alone is never enough. `limit` is 1 to 50, by default 20.
 
 ```json
 {
