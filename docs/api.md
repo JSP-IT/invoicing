@@ -22,8 +22,9 @@ They exist only when [single sign-on](../README.md#single-sign-on) is on and ans
 | `GET /api/suite/project-invoices` | any | Sums of the invoices of projects, for Project Management |
 | `GET /api/suite/customer-records` | any | The invoices of a customer, for Customer Management |
 | `GET /api/suite/cashflow` | any | Expected payments, for Cashflow Planner |
-| `GET /api/suite/demo` | any | Whether there is example data |
+| `GET /api/suite/demo` | any | Whether there is example data, and the address of the invoice of the club room renovation |
 | `POST /api/suite/demo`, `DELETE /api/suite/demo` | admin | Adds or removes example data |
+| `PUT /api/suite/demo/links` | admin | Links the example data to that of the other apps |
 | `GET /api/suite/export` | admin | Everything the organisation has in the app |
 | `GET /api/suite/import`, `POST /api/suite/import` | admin | Whether an import is possible; the import |
 
@@ -227,8 +228,27 @@ credited and a paid invoice and a draft, in the language of the request, and rep
 Only marked rows are removed.
 
 Example invoices never take a number of the real series: they are `DEMO-1`, `DEMO-2` and so on (`ESIM-1` in Finnish), and
-their PDF says that they are not real. They are not in the reports, the CSV files, the export, the sums of projects or the
-covers. The numbers of the dashboard and the expected payments have them, so that there is something to see.
+their PDF says that they are not real. They are not in the reports, the CSV files, the export, or the sums of projects. The
+numbers of the dashboard and the expected payments have them, so that there is something to see.
+
+The seller and the customers are those of the example company that the suite's apps share. The draft is for the first part of
+the club room renovation (*Kerhohuoneen remontti*): the materials of the example quotation in Quotation Calculator. Every
+answer has its address in `demo.records` as `invoice-clubroom`, when it is there.
+
+`PUT /api/suite/demo/links` with `{"links": {"<key>": "https://…"}}` gives the example data the addresses of the other apps'
+examples:
+
+| Key | Where it is shown |
+| --- | --- |
+| `customer-koivurinne` | The example customer Koivurinne, and the draft |
+| `project-clubroom` | The project of the draft |
+| `quotation-clubroom` | The record that the draft was made from |
+
+The number at the end of an address is the record's id there (`…/quotes/4` is `quote:4`), so once the draft has been issued
+it covers its part of that quotation in the forecast, as a real invoice does. Other keys, addresses without such a number and
+addresses of more than 500 characters are ignored. After it has been issued the invoice does not change. A body of another
+shape, more than 100 links, or an address that is not `http` or `https` or has more than 2000 characters is a `400`. Real
+records are never changed.
 
 ## Export and import
 

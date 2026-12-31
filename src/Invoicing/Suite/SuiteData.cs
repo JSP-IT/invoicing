@@ -7,8 +7,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Invoicing.Suite;
 
-/// <summary>Whether example data is stored, and how many rows of it there are.</summary>
-public sealed record DemoState(bool Present, int Items);
+/// <summary>Whether example data is stored, how many rows of it there are, and the pages of the records that other apps link to.</summary>
+public sealed record DemoState(bool Present, int Items,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Records = null);
 
 public sealed record DemoResponse(int Contract, string App, DemoState Demo);
 
@@ -36,11 +37,16 @@ public sealed record ImportError(string Error, string Message,
 public static partial class SuiteData
 {
     public const string DemoPath = "/api/suite/demo";
+    public const string DemoLinksPath = DemoPath + "/links";
     public const string ExportPath = "/api/suite/export";
     public const string ImportPath = "/api/suite/import";
 
     /// <summary>The largest import request. The PDF files make the document larger than those of most apps.</summary>
     public const long MaxImportBytes = 128L * 1024 * 1024;
+
+    /// <summary>The most links to other apps' example records in one request, and the longest address.</summary>
+    public const int MaxDemoLinks = 100;
+    public const int MaxDemoUrl = 2000;
 
     private const string DemoRefusal = "error.suite_demo_admin";
     private const string ExportRefusal = "error.suite_export_admin";
@@ -51,7 +57,7 @@ public static partial class SuiteData
             SuiteApi.RunAsync(http, refusal: null, async _ =>
             {
                 await using var db = await dbFactory.CreateDbContextAsync(ct);
-                return await DemoAsync(db, ct);
+                return await DemoAsync(http, db, ct);
             })).AllowAnonymous();
 
         app.MapPost(DemoPath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, ClockService clocks, string? tz, CancellationToken ct) =>
@@ -61,11 +67,26 @@ public static partial class SuiteData
                 {
                     return SuiteApi.Invalid(caller, SuiteApi.ZoneProblem);
                 }
-                return await ChangeDemoAsync(dbFactory, caller, clock.UtcNow, "suite.demo_added", db => DemoData.AddAsync(db, clock, caller.Language, ct), ct);
+                return await ChangeDemoAsync(http, dbFactory, caller, clock.UtcNow, "suite.demo_added", db => DemoData.AddAsync(db, clock, caller.Language, ct), ct);
             })).AllowAnonymous();
 
         app.MapDelete(DemoPath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, ClockService clocks, CancellationToken ct) =>
-            SuiteApi.RunAsync(http, DemoRefusal, caller => ChangeDemoAsync(dbFactory, caller, clocks.UtcNow, "suite.demo_removed", _ => Task.CompletedTask, ct))).AllowAnonymous();
+            SuiteApi.RunAsync(http, DemoRefusal, caller => ChangeDemoAsync(http, dbFactory, caller, clocks.UtcNow, "suite.demo_removed", _ => Task.CompletedTask, ct))).AllowAnonymous();
+
+        app.MapPut(DemoLinksPath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, CancellationToken ct) =>
+            SuiteApi.RunAsync(http, DemoRefusal, async caller =>
+            {
+                if (await LinksAsync(http, ct) is not { } links)
+                {
+                    return SuiteApi.Invalid(caller, $"links must be an object of at most {MaxDemoLinks} http or https addresses of at most {MaxDemoUrl} characters.");
+                }
+                await using var db = await dbFactory.CreateDbContextAsync(ct);
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                await Constraints.LockAsync(db, 0, ct);
+                await DemoData.LinkAsync(db, links, ct);
+                await tx.CommitAsync(ct);
+                return await DemoAsync(http, db, ct);
+            })).AllowAnonymous();
 
         app.MapGet(ExportPath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, ClockService clocks, CancellationToken ct) =>
             SuiteApi.RunAsync(http, ExportRefusal, async caller =>
@@ -91,14 +112,42 @@ public static partial class SuiteData
             .AllowAnonymous().WithMetadata(new RequestSizeLimitAttribute(MaxImportBytes));
     }
 
-    private static async Task<IResult> DemoAsync(InvoicingDbContext db, CancellationToken ct)
+    private static async Task<IResult> DemoAsync(HttpContext http, InvoicingDbContext db, CancellationToken ct)
     {
         var items = await DemoData.CountAsync(db, ct);
-        return Results.Json(new DemoResponse(1, SuiteSettings.App, new(items > 0, items)));
+        var records = await DemoData.RecordsAsync(db, http.RequestServices.GetRequiredService<SuiteSettings>(), ct);
+        return Results.Json(new DemoResponse(1, SuiteSettings.App, new(items > 0, items, records.Count > 0 ? records : null)));
+    }
+
+    /// <summary>The links of a request, <c>{"links": {"key": "https://…"}}</c>, or null for a body that is not that.</summary>
+    private static async Task<Dictionary<string, string>?> LinksAsync(HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            using var body = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct);
+            if (body.RootElement.ValueKind != JsonValueKind.Object || !body.RootElement.TryGetProperty("links", out var given) || given.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+            var links = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var link in given.EnumerateObject())
+            {
+                if (link.Value.ValueKind != JsonValueKind.String || link.Value.GetString() is not { Length: <= MaxDemoUrl } url || !SuiteExportData.IsHttpUrl(url))
+                {
+                    return null;
+                }
+                links[link.Name] = url;
+            }
+            return links.Count <= MaxDemoLinks ? links : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Removes the earlier set and, when asked to, adds a new one, in one transaction.</summary>
-    private static async Task<IResult> ChangeDemoAsync(IDbContextFactory<InvoicingDbContext> dbFactory, SuiteCaller caller, DateTime now, string action,
+    private static async Task<IResult> ChangeDemoAsync(HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, SuiteCaller caller, DateTime now, string action,
         Func<InvoicingDbContext, Task> add, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -109,7 +158,7 @@ public static partial class SuiteData
         Audit.Add(db, caller.Actor, now, action, null, "suite");
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return await DemoAsync(db, ct);
+        return await DemoAsync(http, db, ct);
     }
 
     private static async Task<IResult> ImportAsync(HttpContext http, SuiteCaller caller, IDbContextFactory<InvoicingDbContext> dbFactory, ClockService clocks, CancellationToken ct)

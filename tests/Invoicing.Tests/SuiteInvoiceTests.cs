@@ -108,6 +108,7 @@ public sealed class SuiteInvoiceTests : IAsyncLifetime
             ("GET", "/api/suite/demo", 200, 200, 200),
             ("POST", "/api/suite/demo", 403, 403, 200),
             ("DELETE", "/api/suite/demo", 403, 403, 200),
+            ("PUT", "/api/suite/demo/links", 403, 403, 400),
             ("GET", "/api/suite/export", 403, 403, 200),
             ("GET", "/api/suite/import", 403, 403, 200),
             ("POST", "/api/suite/import", 403, 403, 400),
@@ -315,6 +316,102 @@ public sealed class SuiteInvoiceTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
             await SingleSignOnTests.ProblemAsync(refused, "validation");
         }
+    }
+
+    private async Task<JsonNode> DemoAsync(HttpMethod method, JsonNode? links = null, string language = "en", HttpStatusCode expected = HttpStatusCode.OK)
+    {
+        using var body = links is null ? null : new StringContent(links.ToJsonString(), Encoding.UTF8, "application/json");
+        var answer = await SendAsync(method, links is null ? SuiteData.DemoPath : SuiteData.DemoLinksPath, "admin", body, language: language);
+        Assert.Equal(expected, answer.StatusCode);
+        return JsonNode.Parse(await answer.Content.ReadAsStringAsync())!;
+    }
+
+    [Theory]
+    [InlineData("en", "Example Ltd", "Koivurinne Housing Company", "Club room renovation")]
+    [InlineData("fi", "Esimerkki Oy", "Asunto Oy Koivurinne", "Kerhohuoneen remontti")]
+    public async Task The_example_data_is_linked_to_that_of_the_other_apps(string language, string seller, string housing, string work)
+    {
+        // The organisation's own records of the same names are left alone.
+        var form = Form(10m);
+        (form.Title, form.Buyer.Name) = (work + (language == "fi" ? ", 1. osa" : ", first part"), housing);
+        var real = await Invoices.SaveDraftAsync(eero, null, 0, form);
+        Assert.Null((await DemoAsync(HttpMethod.Get))["demo"]!["records"]);
+
+        var added = (await DemoAsync(HttpMethod.Post, language: language))["demo"]!;
+        var page = (string)added["records"]!["invoice-clubroom"]!;
+        Assert.StartsWith("http://invoicing.example.test/invoices/", page, StringComparison.Ordinal);
+        var id = int.Parse(page.Split('/')[^1], System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(added.ToJsonString(), (await DemoAsync(HttpMethod.Get))["demo"]!.ToJsonString());
+
+        // The materials of the accepted quotation, which is 4510.80 altogether, to the customer that every app has.
+        var draft = (await Invoices.GetAsync(eero, id)).Invoice;
+        Assert.Equal((InvoiceStatus.Draft, 1806.80m, housing, "0000001-9"), (draft.Status, draft.NetTotal, draft.Buyer.Name, draft.Buyer.BusinessId));
+        Assert.Equal((false, false, false), (draft.Source.IsSet, draft.Project.IsSet, draft.BuyerSource.IsSet));
+        await using (var db = await app.DbAsync())
+        {
+            Assert.All(await db.Invoices.Where(i => i.IsDemo && i.Status == InvoiceStatus.Issued).ToListAsync(), i => Assert.Equal((seller, "1234567-8"), (i.Seller.Name, i.Seller.BusinessId)));
+        }
+        Assert.Contains($"\"id\":\"invoice:{id}\"", await GetAsync("/api/suite/customer-records?customer=customer:1&businessId=0000001-9"), StringComparison.Ordinal);
+
+        var links = JsonNode.Parse("""
+            {"links": {"customer-koivurinne": "https://customers.example.com/customers/1", "project-clubroom": "https://projects.example.com/projects/2",
+              "quotation-clubroom": "https://quotes.example.com/quotes/4", "handover-evening": "https://handovers.example.com/handovers/5"}}
+            """)!;
+        // An address that does not tell which record it is of links nothing.
+        await DemoAsync(HttpMethod.Put, JsonNode.Parse("""{"links": {"quotation-clubroom": "https://quotes.example.com/", "project-clubroom": "https://projects.example.com/projects"}}"""));
+        draft = (await Invoices.GetAsync(eero, id)).Invoice;
+        Assert.Equal((false, false), (draft.Source.IsSet, draft.Project.IsSet));
+        // The same again changes nothing.
+        foreach (var _ in new[] { 1, 2 })
+        {
+            Assert.Equal(added.ToJsonString(), (await DemoAsync(HttpMethod.Put, links))["demo"]!.ToJsonString());
+            draft = (await Invoices.GetAsync(eero, id)).Invoice;
+            Assert.Equal(("customer-management", "customer:1", housing, "https://customers.example.com/customers/1"), (draft.BuyerSource.App, draft.BuyerSource.Id, draft.BuyerSource.Title, draft.BuyerSource.Url));
+            Assert.Equal(("project-management", "project:2", work, "https://projects.example.com/projects/2"), (draft.Project.App, draft.Project.Id, draft.Project.Title, draft.Project.Url));
+            Assert.Equal(("quotation-calculator", "quote:4", work, "https://quotes.example.com/quotes/4"), (draft.Source.App, draft.Source.Id, draft.Source.Title, draft.Source.Url));
+        }
+        // Customer Management finds it also by its own id.
+        Assert.Contains($"\"id\":\"invoice:{id}\"", await GetAsync("/api/suite/customer-records?customer=customer:1"), StringComparison.Ordinal);
+
+        // The sale is in the forecast once: the draft is not in it, and the issued invoice covers its part of the quotation.
+        var range = $"/api/suite/cashflow?from={Today:yyyy-MM-dd}&to={Today.AddDays(60):yyyy-MM-dd}";
+        var forecast = JsonNode.Parse(await GetAsync(range))!;
+        Assert.DoesNotContain(forecast["items"]!.AsArray(), i => (string)i!["id"]! == $"invoice:{id}");
+        Assert.Empty(forecast["covers"]!.AsArray());
+        await Invoices.IssueAsync(eero, id, draft.Version);
+        forecast = JsonNode.Parse(await GetAsync(range))!;
+        Assert.Equal("2267.53", (string?)forecast["items"]!.AsArray().Single(i => (string)i!["id"]! == $"invoice:{id}")!["amount"]);
+        var cover = Assert.Single(forecast["covers"]!.AsArray())!;
+        Assert.Equal(($"invoice:{id}", "quotation-calculator", "quote:4", "2267.53"), ((string)cover["by"]!, (string)cover["app"]!, (string)cover["source"]!, (string)cover["amount"]!));
+
+        // An issued invoice does not change, and the customer still does.
+        (links["links"]!["customer-koivurinne"], links["links"]!["project-clubroom"]) = ("https://moved.example.com/3", "https://moved.example.com/3");
+        Assert.Equal(page, (string?)(await DemoAsync(HttpMethod.Put, links))["demo"]!["records"]!["invoice-clubroom"]);
+        Assert.Equal("https://projects.example.com/projects/2", (await Invoices.GetAsync(eero, id)).Invoice.Project.Url);
+        await using (var db = await app.DbAsync())
+        {
+            Assert.Equal([housing], await db.Customers.Where(c => c.Source.Url == "https://moved.example.com/3").Select(c => c.Name).ToListAsync());
+        }
+
+        await DemoAsync(HttpMethod.Delete);
+        Assert.Equal("""{"present":false,"items":0}""", (await DemoAsync(HttpMethod.Put, links))["demo"]!.ToJsonString());
+        Assert.False((await Invoices.GetAsync(eero, real)).Invoice.Source.IsSet);
+    }
+
+    [Fact]
+    public async Task Links_of_another_shape_are_refused()
+    {
+        JsonObject Many(int count) => new(Enumerable.Range(0, count).Select(i => KeyValuePair.Create($"key-{i}", (JsonNode?)"https://a.example.com/")));
+        foreach (var body in new JsonNode[]
+        {
+            new JsonArray(), new JsonObject(), new JsonObject { ["links"] = new JsonArray() }, new JsonObject { ["links"] = new JsonObject { ["a"] = 1 } },
+            new JsonObject { ["links"] = new JsonObject { ["a"] = "javascript:alert(1)" } }, new JsonObject { ["links"] = new JsonObject { ["a"] = "/invoices/1" } },
+            new JsonObject { ["links"] = new JsonObject { ["a"] = "https://a.example.com/" + new string('x', 2000) } }, new JsonObject { ["links"] = Many(101) },
+        })
+        {
+            Assert.Equal("validation", (string?)(await DemoAsync(HttpMethod.Put, body, expected: HttpStatusCode.BadRequest))["error"]);
+        }
+        await DemoAsync(HttpMethod.Put, new JsonObject { ["links"] = Many(100) });
     }
 
     [Fact]
