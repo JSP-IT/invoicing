@@ -22,7 +22,8 @@ The first version, [0.1.0](#010---not-released-yet), has not been released yet.
 - **Reports** of a period with CSV files for accounting.
 - **Audit log**, example data with numbers of its own, and a personal data export.
 - **Business Suite**: single sign-on, the dashboard's figures, day, agenda and notifications, invoice drafts from other apps, the
-  invoices of a project and of a customer also by its records in other apps, the expected payments with what they replace, example data, and export and import.
+  invoices of a project and of a customer also by its records in other apps, the expected payments with what they
+  replace, example data, and export and import.
 - **From other apps**: customers from several apps, items of price lists, projects with their hourly rate, and approved billable hours.
   The same hours are on one live invoice, and they are checked again before issuing.
 - The example data tells the same story as that of the other apps of Business Suite: the seller is Esimerkki Oy (Example Ltd), and the
