@@ -23,6 +23,13 @@ public static partial class SuiteIds
         return ids.Count <= MaxIds && ids.TrueForAll(IsId);
     }
 
+    /// <summary>Reads an optional list of at most 50 records of apps as app/id, separated by commas.</summary>
+    public static bool TryGetRefs(string? text, out List<string> refs)
+    {
+        refs = string.IsNullOrEmpty(text) ? [] : [.. text.Split(',').Distinct(StringComparer.Ordinal)];
+        return refs.Count <= MaxIds && refs.TrueForAll(r => r.Split('/') is [var app, var id] && IsApp(app) && IsId(id));
+    }
+
     [GeneratedRegex(@"^[A-Za-z0-9_.:-]{1,80}\z")]
     private static partial Regex IdPattern();
 

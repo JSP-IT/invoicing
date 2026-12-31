@@ -44,6 +44,7 @@ public static class SuiteRecords
     public const int MaxCashflowDays = 731;
     public const int MaxCashflowItems = 2000;
     private const int DefaultRecords = 20;
+    private const string OwnCustomers = SuiteSettings.App + "/customer:";
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -52,7 +53,7 @@ public static class SuiteRecords
                 ? Results.Json(await ProjectsAsync(dbFactory, caller, projects, ct))
                 : SuiteApi.Invalid(caller, $"ids must be 1 to {SuiteIds.MaxIds} ids separated by commas."))).AllowAnonymous();
 
-        app.MapGet(CustomerPath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, ClockService clocks, SuiteSettings suite, string? customer, string? businessId, string? limit, CancellationToken ct) =>
+        app.MapGet(CustomerPath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, ClockService clocks, SuiteSettings suite, string? customer, string? businessId, string? refs, string? limit, CancellationToken ct) =>
             SuiteApi.RunAsync(http, refusal: null, async caller =>
             {
                 var most = DefaultRecords;
@@ -60,11 +61,15 @@ public static class SuiteRecords
                 {
                     return SuiteApi.Invalid(caller, "customer must be an id of Customer Management, and businessId at most 50 characters.");
                 }
+                if (!SuiteIds.TryGetRefs(refs, out var records))
+                {
+                    return SuiteApi.Invalid(caller, $"refs must be at most {SuiteIds.MaxIds} records as app/id, separated by commas.");
+                }
                 if (!string.IsNullOrEmpty(limit) && !(int.TryParse(limit, NumberStyles.None, CultureInfo.InvariantCulture, out most) && most is >= 1 and <= SuiteIds.MaxIds))
                 {
                     return SuiteApi.Invalid(caller, $"limit must be from 1 to {SuiteIds.MaxIds}.");
                 }
-                return Results.Json(await CustomerAsync(dbFactory, caller, suite, await clocks.TodayAsync(ct), customer!, businessId, most, ct));
+                return Results.Json(await CustomerAsync(dbFactory, caller, suite, await clocks.TodayAsync(ct), customer!, businessId, records, most, ct));
             })).AllowAnonymous();
 
         app.MapGet(CashflowPath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, ClockService clocks, SuiteSettings suite, string? from, string? to, CancellationToken ct) =>
@@ -91,14 +96,21 @@ public static class SuiteRecords
         ]);
     }
 
+    /// <summary>
+    /// The invoices of a customer of Customer Management. The refs are the customer's other records: a customer of this app,
+    /// or the record of another app that the customer of an invoice came from.
+    /// </summary>
     private static async Task<CustomerRecordsResponse> CustomerAsync(IDbContextFactory<InvoicingDbContext> dbFactory, SuiteCaller caller, SuiteSettings suite, DateOnly today, string customer,
-        string? businessId, int limit, CancellationToken ct)
+        string? businessId, List<string> refs, int limit, CancellationToken ct)
     {
         var key = Buyer.Key(businessId);
+        List<string> records = [$"{CustomerApp}/{customer}", .. refs];
+        var own = refs.Select(OwnCustomer).OfType<int>().ToList();
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         // The customer that was chosen for the invoice may have been linked to Customer Management later.
-        var query = db.Invoices.AsNoTracking().Where(i => (i.BuyerSource.App == CustomerApp && i.BuyerSource.Id == customer)
-            || (i.Customer != null && i.Customer.Source.App == CustomerApp && i.Customer.Source.Id == customer) || (key != null && i.Buyer.BusinessKey == key));
+        var query = db.Invoices.AsNoTracking().Where(i => (i.BuyerSource.Id != null && records.Contains(i.BuyerSource.App + "/" + i.BuyerSource.Id))
+            || (i.Customer != null && i.Customer.Source.Id != null && records.Contains(i.Customer.Source.App + "/" + i.Customer.Source.Id))
+            || (i.CustomerId != null && own.Contains(i.CustomerId.Value)) || (key != null && i.Buyer.BusinessKey == key));
         var total = await query.CountAsync(ct);
         // A draft has no date of its own yet, and is newer than what has been issued.
         var invoices = await query.OrderBy(i => i.Status).ThenByDescending(i => i.IssueDate).ThenByDescending(i => i.Id).Take(limit).ToListAsync(ct);
@@ -112,6 +124,11 @@ public static class SuiteRecords
             }),
         ]);
     }
+
+    /// <summary>The number of this app's customer in "invoicing/customer:5", or null for another record.</summary>
+    private static int? OwnCustomer(string record) =>
+        record.StartsWith(OwnCustomers, StringComparison.Ordinal) && int.TryParse(record.AsSpan(OwnCustomers.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+            && record == string.Create(CultureInfo.InvariantCulture, $"{OwnCustomers}{id}") ? id : null;
 
     /// <summary>
     /// What is still to be received, on the due date or today when it has passed. The covers tell which promises of other

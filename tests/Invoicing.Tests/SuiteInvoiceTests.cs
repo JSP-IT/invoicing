@@ -340,6 +340,45 @@ public sealed class SuiteInvoiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_records_of_a_customer_are_found_also_by_the_other_records_of_the_customer()
+    {
+        foreach (var (source, id) in new[] { ("customer-management", "customer:12"), ("quotation-calculator", "customer:3"), ("customer-management", "customer:8"), (null, null) })
+        {
+            await PostAsync(Draft(d => (d["customer"]!["app"], d["customer"]!["id"], d["customer"]!["businessId"], d["repeat"], d["title"]) = (source, id, "", true, $"{source}/{id}")));
+        }
+        int own;
+        await using (var db = await app.DbAsync())
+        {
+            var typed = await db.Invoices.Include(i => i.Customer).SingleAsync(i => i.BuyerSource.Id == null);
+            typed.Customer = new Customer { Name = typed.Buyer.Name };
+            await db.SaveChangesAsync();
+            own = typed.CustomerId!.Value;
+        }
+        async Task<string> Ids(string refs)
+        {
+            var body = JsonNode.Parse(await GetAsync("/api/suite/customer-records?customer=customer:12&refs=" + refs))!;
+            var ids = body["items"]!.AsArray().Select(i => ((string)i!["id"]!).Split(':')[1]).ToList();
+            Assert.Equal(ids.Count, (int)body["total"]!);
+            return string.Join(' ', ids);
+        }
+
+        Assert.Equal("1", await Ids(""));
+        Assert.Equal("2 1", await Ids("quotation-calculator/customer:3"));
+        // A customer that was merged into this one, and the customer of this app.
+        Assert.Equal("3 1", await Ids("customer-management/customer:8"));
+        Assert.Equal("4 1", await Ids($"invoicing/customer:{own}"));
+        Assert.Equal("4 3 2 1", await Ids($"quotation-calculator%2Fcustomer%3A3%2Ccustomer-management%2Fcustomer%3A8%2Cinvoicing%2Fcustomer%3A{own}%2Ccustomer-management%2Fcustomer%3A12"));
+        // The same id in another app is another record.
+        Assert.Equal("1", await Ids($"contract-reminder/customer:3,quotation-calculator/customer:8,invoicing/customer:0{own},invoicing/invoice:{own}"));
+        Assert.Equal("1", await Ids(string.Join(',', Enumerable.Range(1, 50).Select(i => $"timesheet/customer:{i}"))));
+
+        foreach (var refs in new[] { "customer:3", "invoicing/", "/customer:3", "Invoicing/customer:3", "invoicing/customer%203", "invoicing/customer:3/4", "invoicing/customer:3,", string.Join(',', Enumerable.Range(1, 51).Select(i => $"timesheet/customer:{i}")) })
+        {
+            await SingleSignOnTests.ProblemAsync(await SendAsync(HttpMethod.Get, "/api/suite/customer-records?customer=customer:12&refs=" + refs, "viewer"), "validation");
+        }
+    }
+
+    [Fact]
     public async Task The_forecast_has_the_open_amounts_and_covers_what_the_quotation_promised()
     {
         async Task<(JsonArray Items, string Covers)> CashflowAsync(string range = "from=2027-02-01&to=2027-03-31")
