@@ -1,0 +1,453 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json.Nodes;
+using Invoicing.Domain;
+using Invoicing.Suite;
+using Invoicing.Work;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using static Invoicing.Tests.TestApp;
+
+namespace Invoicing.Tests;
+
+/// <summary>The drafts that other apps send, and what the other apps read about invoices, on Wednesday 10 February 2027.</summary>
+public sealed class SuiteInvoiceTests : IAsyncLifetime
+{
+    private const string Quote = """
+        {
+          "title": "Club room renovation",
+          "reference": "Q-2026-0042",
+          "customer": { "app": "customer-management", "id": "customer:12", "name": "Asunto Oy Koivurinne", "businessId": "1234567-8", "contactPerson": "Anna Laine", "email": "anna.laine@example.com", "phone": "040 123 4567", "address": "Koivukuja 3\n00100 Helsinki", "billingAddress": "" },
+          "currency": "EUR",
+          "pricesIncludeVat": false,
+          "rows": [
+            { "id": "row:7", "name": "Painting", "description": "Two coats", "quantity": "24", "unit": "h", "unitPrice": "62.00", "discountPercent": "0", "vatRate": "25.5" },
+            { "id": "row:8", "name": "Paint", "quantity": "1", "unitPrice": "100", "vatRate": null }
+          ],
+          "project": { "app": "project-management", "id": "project:5", "title": "Club room renovation" },
+          "source": { "app": "quotation-calculator", "id": "quote:42", "title": "Q-2026-0042 Club room renovation", "url": "https://quotes.example.com/quotes/42" }
+        }
+        """;
+
+    private readonly FakeOidcProvider provider = new();
+    private WebApp app = null!;
+    private Actor eero = null!;
+
+    private InvoiceService Invoices => app.Services.GetRequiredService<InvoiceService>();
+
+    public async ValueTask InitializeAsync()
+    {
+        app = await WebApp.StartAsync(provider, FakeOidcProvider.Settings(localLogin: false));
+        await using (var db = await app.DbAsync())
+        {
+            await SellerAsync(db);
+        }
+        eero = Actor.For(await app.UserAsync("Eero"));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await app.DisposeAsync();
+        provider.Dispose();
+    }
+
+    private string Token(string role) => provider.Sign(FakeOidcProvider.Person("sub-" + role, role + "@example.com", role));
+
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, string? role, HttpContent? body = null, string? key = null, string language = "en")
+    {
+        using var request = new HttpRequestMessage(method, new Uri(url, UriKind.Relative)) { Content = body };
+        request.Headers.Authorization = role is null ? null : new AuthenticationHeaderValue("Bearer", Token(role));
+        request.Headers.TryAddWithoutValidation("Accept-Language", language);
+        if (key is not null)
+        {
+            request.Headers.TryAddWithoutValidation("Idempotency-Key", key);
+        }
+        return await app.Client().SendAsync(request);
+    }
+
+    private async Task<(HttpResponseMessage Response, JsonNode Body)> PostAsync(JsonNode draft, string role = "editor", string? key = null)
+    {
+        var response = await SendAsync(HttpMethod.Post, InvoiceDrafts.Path, role, new StringContent(draft.ToJsonString(), Encoding.UTF8, "application/json"), key);
+        Assert.True(response.Headers.CacheControl!.NoStore);
+        return (response, JsonNode.Parse(await response.Content.ReadAsStringAsync())!);
+    }
+
+    private async Task<string> GetAsync(string url, string role = "viewer", string language = "en")
+    {
+        var response = await SendAsync(HttpMethod.Get, url, role, language: language);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"{url}: {response.StatusCode} {text}");
+        Assert.True(response.Headers.CacheControl!.NoStore);
+        // As text without escapes, so that the expected answers can be read.
+        return JsonNode.Parse(text)!.ToJsonString(SuiteExportData.Json);
+    }
+
+    private static JsonNode Draft(Action<JsonNode>? change = null)
+    {
+        var draft = JsonNode.Parse(Quote)!;
+        change?.Invoke(draft);
+        return draft;
+    }
+
+    [Fact]
+    public async Task Every_endpoint_is_open_only_to_its_roles()
+    {
+        (string Method, string Url, int Viewer, int Editor, int Admin)[] table =
+        [
+            ("GET", "/api/suite/summary", 200, 200, 200),
+            ("GET", "/api/suite/feed?date=2027-02-10", 200, 200, 200),
+            ("GET", "/api/suite/agenda?from=2027-02-10&to=2027-02-11", 200, 200, 200),
+            ("GET", "/api/suite/notifications", 200, 200, 200),
+            ("GET", "/api/suite/project-invoices?ids=project:5", 200, 200, 200),
+            ("GET", "/api/suite/customer-records?customer=customer:12", 200, 200, 200),
+            ("GET", "/api/suite/cashflow?from=2027-02-01&to=2027-02-28", 200, 200, 200),
+            // An empty body is refused only after the role.
+            ("POST", "/api/suite/invoice-drafts", 403, 400, 400),
+            ("GET", "/api/suite/demo", 200, 200, 200),
+            ("POST", "/api/suite/demo", 403, 403, 200),
+            ("DELETE", "/api/suite/demo", 403, 403, 200),
+            ("GET", "/api/suite/export", 403, 403, 200),
+            ("GET", "/api/suite/import", 403, 403, 200),
+            ("POST", "/api/suite/import", 403, 403, 400),
+        ];
+        var routes = app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().Where(e => e.RoutePattern.RawText!.StartsWith("/api/suite/", StringComparison.Ordinal))
+            .SelectMany(e => e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Select(m => $"{m} {e.RoutePattern.RawText}"));
+        Assert.Equal(routes.Order(StringComparer.Ordinal), table.Select(t => $"{t.Method} {t.Url.Split('?')[0]}").Order(StringComparer.Ordinal));
+
+        foreach (var (method, url, viewer, editor, admin) in table)
+        {
+            foreach (var (role, expected) in new[] { (null, 401), ("guest", 403), ("viewer", viewer), ("editor", editor), ("admin", admin) })
+            {
+                var answer = await SendAsync(new(method), url, role, method == "POST" ? new StringContent("", Encoding.UTF8, "application/json") : null);
+                Assert.Equal((method, url, role, expected), (method, url, role, (int)answer.StatusCode));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_draft_has_the_details_and_the_references_of_the_request()
+    {
+        var (response, body) = await PostAsync(Draft(), key: "quotation-calculator:quote:42:invoice:1");
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal("""{"contract":1,"app":"invoicing","draft":{"id":"invoice:1","title":"Club room renovation","status":"draft","url":"http://invoicing.example.test/invoices/1"}}""", body.ToJsonString());
+
+        var (invoice, _, _, _) = await Invoices.GetAsync(eero, 1);
+        Assert.Equal((InvoiceStatus.Draft, null, "Q-2026-0042", 1588m), (invoice.Status, invoice.Number, invoice.Reference, invoice.NetTotal));
+        Assert.Equal(("quotation-calculator", "quote:42", "https://quotes.example.com/quotes/42"), (invoice.Source.App, invoice.Source.Id, invoice.Source.Url));
+        Assert.Equal(("project-management", "project:5", "Club room renovation"), (invoice.Project.App, invoice.Project.Id, invoice.Project.Title));
+        Assert.Equal(("Asunto Oy Koivurinne", "Koivukuja 3\n00100 Helsinki", null, "customer:12"), (invoice.Buyer.Name, invoice.Buyer.Address, invoice.Buyer.BillingAddress, invoice.BuyerSource.Id));
+        Assert.Equal([("row:7", 24m, "h", 62m, 25.5m), ("row:8", 1m, null, 100m, null)], invoice.Rows.OrderBy(r => r.Position).Select(r => (r.SourceRowId, r.Quantity, r.Unit, r.UnitPrice, r.VatRate)));
+        // The rate that the sender did not know stops the issuing until a person gives it.
+        Assert.Equal(["issue_vat_missing"], await Invoices.ProblemsAsync(invoice));
+
+        // The customer is added once. A known one keeps its own details, and gives its term of payment.
+        await using (var db = await app.DbAsync())
+        {
+            var customer = await db.Customers.SingleAsync();
+            Assert.Equal(("customer-management", "customer:12", "1234567-8"), (customer.Source.App, customer.Source.Id, customer.BusinessId));
+            (customer.Name, customer.PaymentTermDays, customer.VatId) = ("Own name", 30, "FI12345678");
+            await db.SaveChangesAsync();
+        }
+        foreach (var (change, name) in new (Action<JsonNode>, string)[]
+        {
+            (d => d["customer"]!["name"] = "By id", "By id"),
+            (d => (d["customer"]!["app"], d["customer"]!["id"], d["customer"]!["businessId"], d["customer"]!["name"]) = (null, null, "1234567 - 8", "By business ID"), "By business ID"),
+        })
+        {
+            var (_, made) = await PostAsync(Draft(d =>
+            {
+                change(d);
+                d["repeat"] = true;
+            }));
+            var again = (await Invoices.GetAsync(eero, int.Parse(((string)made["draft"]!["id"]!).Split(':')[1], System.Globalization.CultureInfo.InvariantCulture))).Invoice;
+            Assert.Equal((name, 30, "FI12345678"), (again.Buyer.Name, again.PaymentTermDays, again.Buyer.VatId));
+        }
+        await using var after = await app.DbAsync();
+        Assert.Equal("Own name", (await after.Customers.SingleAsync()).Name);
+        Assert.Equal(3, await after.AuditEntries.CountAsync(a => a.Action == "invoice.received"));
+    }
+
+    [Fact]
+    public async Task The_same_request_makes_one_draft_and_the_same_rows_are_invoiced_once()
+    {
+        const string key = "quotation-calculator:quote:42:invoice:1";
+        // At the same moment too.
+        var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => PostAsync(Draft(), key: key)));
+        Assert.Single(answers, a => a.Response.StatusCode == HttpStatusCode.Created);
+        foreach (var (response, body) in answers.Where(a => a.Response.StatusCode != HttpStatusCode.Created))
+        {
+            Assert.Equal((HttpStatusCode.OK, "true"), (response.StatusCode, response.Headers.GetValues("Idempotent-Replayed").Single()));
+            Assert.Equal("invoice:1", (string?)body["draft"]!["id"]);
+        }
+        // Another request with the same key is a mistake, and another person's key is their own.
+        var (reused, error) = await PostAsync(Draft(d => d["title"] = "Another"), key: key);
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, "idempotency_key_reused"), (reused.StatusCode, (string?)error["error"]));
+        foreach (var (role, own) in new (string, string?)[] { ("admin", key), ("editor", null), ("editor", "another-key") })
+        {
+            var (refused, taken) = await PostAsync(Draft(), role, own);
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            Assert.Equal("already_invoiced", (string?)taken["error"]);
+            Assert.False(string.IsNullOrEmpty((string?)taken["message"]));
+            Assert.Equal("""["row:7","row:8"]""", taken["rows"]!.ToJsonString());
+            Assert.Equal("""[{"id":"invoice:1","title":"Club room renovation","status":"draft","url":"http://invoicing.example.test/invoices/1"}]""", taken["existing"]!.ToJsonString());
+        }
+        // The rest of the rows, the same row ids of another record, and an explicit choice are all fine.
+        Assert.Equal(HttpStatusCode.Created, (await PostAsync(Draft(d => (d["rows"]![0]!["id"], d["rows"]![1]!["id"]) = ("row:9", "row:10")))).Response.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await PostAsync(Draft(d => d["source"]!["id"] = "quote:43"))).Response.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await PostAsync(Draft(d => d["repeat"] = true))).Response.StatusCode);
+        await using var db = await app.DbAsync();
+        Assert.Equal(4, await db.Invoices.CountAsync());
+        Assert.Contains(" repeat", (await db.AuditEntries.Where(a => a.Action == "invoice.received").OrderBy(a => a.Id).LastAsync()).Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_row_is_free_again_when_its_draft_is_deleted_or_it_has_been_credited_in_full()
+    {
+        var priced = Draft(d => d["rows"]![1]!["vatRate"] = "25.5");
+        await PostAsync(priced.DeepClone());
+        await Invoices.DeleteDraftAsync(eero, 1, 1);
+        Assert.Equal(HttpStatusCode.Created, (await PostAsync(priced.DeepClone())).Response.StatusCode);
+        await Invoices.IssueAsync(eero, 2, 1);
+        var rows = (await Invoices.GetAsync(eero, 2)).Invoice.Rows.OrderBy(r => r.Position).ToList();
+        await Invoices.CreditAsync(eero, 2, [new(rows[0].Id, 1488m), new(rows[1].Id, 99m)], "Mistake", false);
+        var (_, taken) = await PostAsync(priced.DeepClone());
+        Assert.Equal("""["row:8"]""", taken["rows"]!.ToJsonString());
+        Assert.Equal(("invoice:2", "1001 Club room renovation", "issued"), ((string?)taken["existing"]![0]!["id"], (string?)taken["existing"]![0]!["title"], (string?)taken["existing"]![0]!["status"]));
+        await Invoices.CreditAsync(eero, 2, [new(rows[1].Id, 1m)], "Mistake", false);
+        Assert.Equal(HttpStatusCode.Created, (await PostAsync(priced.DeepClone())).Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Everything_that_is_wrong_in_a_request_is_told_by_its_path()
+    {
+        (Action<JsonNode> Break, string Path)[] cases =
+        [
+            (d => d["customer"] = null, "customer"),
+            (d => d["customer"]!["name"] = " ", "customer.name"),
+            (d => d["customer"]!["name"] = new string('a', 201), "customer.name"),
+            (d => d["customer"]!["app"] = "Bad App", "customer.id"),
+            (d => d["customer"]!["email"] = 7, "customer.email"),
+            (d => d["currency"] = null, "currency"),
+            (d => d["currency"] = "SEK", "currency"),
+            (d => d["title"] = new string('a', 201), "title"),
+            (d => d["reference"] = new string('a', 101), "reference"),
+            (d => d["pricesIncludeVat"] = "yes", "pricesIncludeVat"),
+            (d => d["repeat"] = 1, "repeat"),
+            (d => d["rows"] = new JsonArray(), "rows"),
+            (d => d["rows"] = new JsonArray([.. Enumerable.Range(0, 201).Select(i => d["rows"]![0]!.DeepClone())]), "rows"),
+            (d => d["rows"]![0] = 7, "rows[0]"),
+            (d => d["rows"]![1]!["id"] = "row:7", "rows[1].id"),
+            (d => d["rows"]![1]!["id"] = null, "rows[1].id"),
+            (d => d["rows"]![0]!["name"] = "", "rows[0].name"),
+            (d => d["rows"]![0]!["description"] = new string('a', 2001), "rows[0].description"),
+            (d => d["rows"]![0]!["unit"] = new string('a', 31), "rows[0].unit"),
+            (d => d["rows"]![0]!["quantity"] = 24, "rows[0].quantity"),
+            (d => d["rows"]![0]!["quantity"] = null, "rows[0].quantity"),
+            (d => d["rows"]![0]!["unitPrice"] = "62,00", "rows[0].unitPrice"),
+            (d => d["rows"]![0]!["unitPrice"] = "1.00001", "rows[0].unitPrice"),
+            (d => (d["rows"]![0]!["unitPrice"], d["rows"]![0]!["quantity"]) = ("999999999", "999999999"), "rows[0].unitPrice"),
+            (d => d["rows"]![0]!["discountPercent"] = "101", "rows[0].discountPercent"),
+            (d => d["rows"]![0]!["vatRate"] = "-1", "rows[0].vatRate"),
+            (d => d["project"]!["id"] = "project 5", "project.id"),
+            (d => d["source"] = null, "source"),
+            (d => d["source"]!["url"] = null, "source.url"),
+            (d => d["source"]!["url"] = "javascript:alert(1)", "source.url"),
+            (d => d["source"]!["title"] = "", "source.title"),
+        ];
+        foreach (var (change, path) in cases)
+        {
+            var (response, body) = await PostAsync(Draft(change));
+            Assert.Equal((path, HttpStatusCode.BadRequest, "validation"), (path, response.StatusCode, (string?)body["error"]));
+            Assert.Contains(path, body["issues"]!.AsArray().Select(i => (string?)i!["path"]));
+            Assert.All(body["issues"]!.AsArray(), i => Assert.False(string.IsNullOrEmpty((string?)i!["message"])));
+        }
+        var (_, badKey) = await PostAsync(Draft(), key: "not a key");
+        Assert.Equal("Idempotency-Key", (string?)badKey["issues"]![0]!["path"]);
+        foreach (var text in new[] { "", "{", "[]", "null" })
+        {
+            var refused = await SendAsync(HttpMethod.Post, InvoiceDrafts.Path, "editor", new StringContent(text, Encoding.UTF8, "application/json"));
+            Assert.Equal((HttpStatusCode.BadRequest, "invalid_json"), (refused.StatusCode, (string?)JsonNode.Parse(await refused.Content.ReadAsStringAsync())!["error"]));
+        }
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(HttpMethod.Post, InvoiceDrafts.Path, "editor", new StringContent(Quote, Encoding.UTF8, "text/plain"))).StatusCode);
+        await using var db = await app.DbAsync();
+        Assert.Equal((0, 0), (await db.Invoices.CountAsync(), await db.Customers.CountAsync()));
+    }
+
+    /// <summary>An issued invoice of the quotation, with VAT 1867.44 + 125.50 of rows from it.</summary>
+    private async Task<Invoice> IssuedAsync(string quote = "quote:42", string app = "quotation-calculator")
+    {
+        var (_, body) = await PostAsync(Draft(d =>
+        {
+            (d["source"]!["id"], d["source"]!["app"]) = (quote, app);
+            d["rows"]![1]!["vatRate"] = "25.5";
+        }));
+        var id = int.Parse(((string)body["draft"]!["id"]!).Split(':')[1], System.Globalization.CultureInfo.InvariantCulture);
+        await Invoices.IssueAsync(eero, id, 1);
+        return (await Invoices.GetAsync(eero, id)).Invoice;
+    }
+
+    [Fact]
+    public async Task The_invoices_of_a_project_have_exactly_the_fields_of_the_contract()
+    {
+        var first = await IssuedAsync();
+        await PostAsync(Draft(d => d["repeat"] = true));
+        await Invoices.AddPaymentAsync(eero, first.Id, Today, 93.94m, null);
+        Assert.Equal("""{"contract":1,"app":"invoicing","name":"Invoicing","currency":"EUR","items":[{"project":"project:5","count":1,"invoiced":"1588.00","outstanding":"1899.00","drafts":1},{"project":"project:6","count":0,"invoiced":"0.00","outstanding":"0.00","drafts":0}]}""",
+            await GetAsync("/api/suite/project-invoices?ids=project:5,project:6"));
+
+        // A credit note is taken off, and what has been paid too much is not outstanding below zero.
+        await Invoices.CreditAsync(eero, first.Id, [new(first.Rows[0].Id, 1488m)], "Mistake", false);
+        await Invoices.AddPaymentAsync(eero, first.Id, Today, 31.56m, null);
+        await Invoices.CreditAsync(eero, first.Id, [new(first.Rows[1].Id, 50m)], "Mistake", false);
+        Assert.Contains("""{"project":"project:5","count":1,"invoiced":"50.00","outstanding":"0.00","drafts":1}""", await GetAsync("/api/suite/project-invoices?ids=project:5"), StringComparison.Ordinal);
+        Assert.Contains("\"name\":\"Laskutus\"", await GetAsync("/api/suite/project-invoices?ids=project:5", language: "fi"), StringComparison.Ordinal);
+
+        // The same id of another app is another project, and example data is of no real one.
+        await PostAsync(Draft(d => (d["project"]!["app"], d["project"]!["id"], d["repeat"]) = ("another-app", "project:6", true)));
+        await SendAsync(HttpMethod.Post, "/api/suite/demo", "admin");
+        Assert.Contains("""{"project":"project:6","count":0,""", await GetAsync("/api/suite/project-invoices?ids=project:6"), StringComparison.Ordinal);
+
+        foreach (var ids in new[] { "", "?ids=", "?ids=a%20b", "?ids=project:5,", "?ids=" + string.Join(',', Enumerable.Range(1, 51).Select(i => $"project:{i}")) })
+        {
+            var refused = await SendAsync(HttpMethod.Get, "/api/suite/project-invoices" + ids, "viewer");
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            await SingleSignOnTests.ProblemAsync(refused, "validation");
+        }
+    }
+
+    [Fact]
+    public async Task The_records_of_a_customer_are_found_by_id_or_business_id_and_never_by_name()
+    {
+        await IssuedAsync();
+        await PostAsync(Draft(d => (d["customer"]!["app"], d["customer"]!["id"], d["repeat"], d["title"]) = (null, null, true, "Extra work")));
+        await PostAsync(Draft(d => (d["customer"]!["app"], d["customer"]!["id"], d["customer"]!["businessId"], d["repeat"]) = ("quotation-calculator", "customer:12", "", true)));
+        app.Time.Now = StartTime.AddDays(30);
+
+        // The draft that was typed by hand got the known customer of the business ID, so it is there as well, and first.
+        Assert.Equal("""{"contract":1,"app":"invoicing","name":"Invoicing","total":2,"items":[{"id":"invoice:2","kind":"invoice","title":"Extra work","status":"draft","statusText":"Draft","date":"2027-02-10","url":"http://invoicing.example.test/invoices/2"},{"id":"invoice:1","kind":"invoice","title":"1001 Club room renovation","status":"overdue","statusText":"Overdue","date":"2027-02-10","url":"http://invoicing.example.test/invoices/1"}]}""",
+            await GetAsync("/api/suite/customer-records?customer=customer:12"));
+        // By the business ID, without spaces and case.
+        var both = JsonNode.Parse(await GetAsync("/api/suite/customer-records?customer=customer:99&businessId=1234567%20-8&limit=1", language: "fi"))!;
+        Assert.Equal((2, 1, "Extra work", "Luonnos", "2027-02-10"), ((int)both["total"]!, both["items"]!.AsArray().Count, (string?)both["items"]![0]!["title"], (string?)both["items"]![0]!["statusText"], (string?)both["items"]![0]!["date"]));
+        Assert.Contains("\"total\":0,\"items\":[]", await GetAsync("/api/suite/customer-records?customer=customer:99"), StringComparison.Ordinal);
+
+        foreach (var query in new[] { "", "?customer=customer%2012", "?customer=customer:12&limit=0", "?customer=customer:12&limit=51", "?customer=customer:12&limit=x", "?customer=customer:12&businessId=" + new string('1', 51) })
+        {
+            await SingleSignOnTests.ProblemAsync(await SendAsync(HttpMethod.Get, "/api/suite/customer-records" + query, "viewer"), "validation");
+        }
+    }
+
+    [Fact]
+    public async Task The_forecast_has_the_open_amounts_and_covers_what_the_quotation_promised()
+    {
+        async Task<(JsonArray Items, string Covers)> CashflowAsync(string range = "from=2027-02-01&to=2027-03-31")
+        {
+            var node = JsonNode.Parse(await GetAsync("/api/suite/cashflow?" + range))!;
+            return (node["items"]!.AsArray(), node["covers"]!.ToJsonString());
+        }
+        Assert.Equal("""{"contract":1,"app":"invoicing","name":"Invoicing","currency":"EUR","items":[],"covers":[]}""", await GetAsync("/api/suite/cashflow?from=2027-02-01&to=2027-02-28"));
+        await PostAsync(Draft(d => d["source"]!["id"] = "quote:41"));
+        // A draft covers nothing and is not expected.
+        Assert.Equal((0, "[]"), ((await CashflowAsync()).Items.Count, (await CashflowAsync()).Covers));
+
+        var invoice = await IssuedAsync();
+        Assert.Equal(1992.94m, invoice.GrossTotal);
+        Assert.Equal("""{"contract":1,"app":"invoicing","name":"Invoicing","currency":"EUR","items":[{"id":"invoice:2","source":"invoice:2","direction":"in","date":"2027-02-24","amount":"1992.94","vat":"404.94","title":"1001 Club room renovation","counterparty":"Asunto Oy Koivurinne","status":"issued","probability":null,"url":"http://invoicing.example.test/invoices/2"}],"covers":[{"by":"invoice:2","app":"quotation-calculator","source":"quote:42","amount":"1992.94","date":"2027-02-24","title":"1001 Asunto Oy Koivurinne","url":"http://invoicing.example.test/invoices/2"}]}""",
+            await GetAsync("/api/suite/cashflow?from=2027-02-01&to=2027-02-28"));
+
+        // A payment makes the item smaller but not the cover.
+        await Invoices.AddPaymentAsync(eero, invoice.Id, Today, 992.94m, null);
+        var (items, covers) = await CashflowAsync();
+        Assert.Equal(("1000.00", "203.19", "partially_paid"), ((string?)items[0]!["amount"], (string?)items[0]!["vat"], (string?)items[0]!["status"]));
+        Assert.Contains("\"amount\":\"1992.94\"", covers, StringComparison.Ordinal);
+
+        // Overdue it is expected today. A credit note makes both smaller.
+        app.Time.Now = StartTime.AddDays(20);
+        await Invoices.CreditAsync(eero, invoice.Id, [new(invoice.Rows.Single(r => r.SourceRowId == "row:8").Id, 100m)], "Not used", false);
+        (items, covers) = await CashflowAsync();
+        Assert.Equal(("2027-03-02", "874.50", "overdue"), ((string?)items[0]!["date"], (string?)items[0]!["amount"], (string?)items[0]!["status"]));
+        Assert.Contains("\"amount\":\"1867.44\"", covers, StringComparison.Ordinal);
+        // Outside the range there is no item, but the cover is there also when the invoice has been paid.
+        await Invoices.AddPaymentAsync(eero, invoice.Id, Today, 874.50m, null);
+        (items, covers) = await CashflowAsync("from=2028-01-01&to=2028-01-31");
+        Assert.Empty(items);
+        Assert.Contains("\"amount\":\"1867.44\"", covers, StringComparison.Ordinal);
+        await Invoices.CreditAsync(eero, invoice.Id, [new(invoice.Rows.Single(r => r.SourceRowId == "row:7").Id, 1488m)], "All of it", false);
+        Assert.Equal("[]", (await CashflowAsync()).Covers);
+
+        // The longest range has 731 days between its ends.
+        await GetAsync("/api/suite/cashflow?from=2027-01-01&to=2029-01-01");
+        foreach (var range in new[] { "", "?from=2027-01-01", "?from=2027-01-02&to=2027-01-01", "?from=2027-01-01&to=2029-01-02", "?from=1.1.2027&to=2027-01-31" })
+        {
+            await SingleSignOnTests.ProblemAsync(await SendAsync(HttpMethod.Get, "/api/suite/cashflow" + range, "viewer"), "invalid_range");
+        }
+    }
+
+    /// <summary>The body and the key as Quotation Calculator makes them, with the row of a discount and texts that are empty.</summary>
+    [Fact]
+    public async Task What_Quotation_Calculator_sends_is_taken_and_can_be_sent_again_only_on_purpose()
+    {
+        JsonNode Sent(bool repeat)
+        {
+            var body = JsonNode.Parse("""
+                {
+                  "title": "Club room renovation", "reference": "Q-2026-0042",
+                  "customer": { "app": "customer-management", "id": "customer:12", "name": "Asunto Oy Koivurinne", "businessId": "1234567-8", "address": "Koivukuja 3" },
+                  "currency": "EUR", "pricesIncludeVat": false,
+                  "rows": [
+                    { "id": "row:Zk3_a-9", "name": "Painting", "description": "", "quantity": "24", "unit": "h", "unitPrice": "62", "discountPercent": "0", "vatRate": "25.5" },
+                    { "id": "row:Zk3_a-10", "name": "Colour plan", "description": "", "quantity": "1", "unit": "", "unitPrice": "0", "discountPercent": "0", "vatRate": "25.5" },
+                    { "id": "discount:25.5:0f1e2d3c4b5a6978", "name": "Discount", "description": "", "quantity": "1", "unit": "", "unitPrice": "-88", "discountPercent": "0", "vatRate": "25.5" }
+                  ],
+                  "project": { "app": "project-management", "id": "project:5", "title": "Club room renovation", "url": "https://projects.example.com/projects/5" },
+                  "source": { "app": "quotation-calculator", "id": "quote:42", "title": "Q-2026-0042 Club room renovation", "url": "https://quotes.example.com/quotes/42" }
+                }
+                """)!;
+            if (repeat)
+            {
+                body["repeat"] = true;
+            }
+            return body;
+        }
+
+        const string Key = "quotation-calculator:quote:42:invoice:";
+        var (response, made) = await PostAsync(Sent(false), key: Key + "1:00112233445566aa");
+        Assert.Equal((HttpStatusCode.Created, "invoice:1"), (response.StatusCode, (string?)made["draft"]!["id"]));
+        // The same try again, for example after an answer that was lost.
+        (response, made) = await PostAsync(Sent(false), key: Key + "1:00112233445566aa");
+        Assert.Equal((HttpStatusCode.OK, "invoice:1"), (response.StatusCode, (string?)made["draft"]!["id"]));
+        // The next one is refused until the person says that they want it.
+        (response, var refused) = await PostAsync(Sent(false), key: Key + "2:00112233445566aa");
+        Assert.Equal((HttpStatusCode.Conflict, "already_invoiced", 3, "invoice:1"),
+            (response.StatusCode, (string?)refused["error"], refused["rows"]!.AsArray().Count, (string?)refused["existing"]![0]!["id"]));
+        (response, made) = await PostAsync(Sent(true), key: Key + "2:ffeeddccbbaa9988");
+        Assert.Equal((HttpStatusCode.Created, "invoice:2"), (response.StatusCode, (string?)made["draft"]!["id"]));
+
+        // When everything has been credited, also the row without a price is free again.
+        await Invoices.DeleteDraftAsync(eero, 2, 1);
+        await Invoices.IssueAsync(eero, 1, 1);
+        var invoice = (await Invoices.GetAsync(eero, 1)).Invoice;
+        Assert.Equal((1400m, 1757m), (invoice.NetTotal, invoice.GrossTotal));
+        await Invoices.CreditAsync(eero, 1, [.. invoice.Rows.Where(r => r.Amount != 0m).Select(r => new CreditPart(r.Id, r.Amount))], "Sent by mistake", false);
+        (response, _) = await PostAsync(Sent(false), key: Key + "3:00112233445566aa");
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Rows_added_here_are_not_part_of_what_the_other_app_promised()
+    {
+        await PostAsync(Draft(d => d["rows"]![1]!["vatRate"] = "13.5"));
+        var form = InvoiceForm.Of((await Invoices.GetAsync(eero, 1)).Invoice);
+        form.Rows.Add(new() { Name = "Extra", UnitPrice = "500", VatRate = 25.5m });
+        await Invoices.SaveDraftAsync(eero, 1, 1, form);
+        await Invoices.IssueAsync(eero, 1, 2);
+        var answer = JsonNode.Parse(await GetAsync("/api/suite/cashflow?from=2027-02-01&to=2027-02-28"))!;
+        Assert.Equal(("2608.44", "1980.94"), ((string?)answer["items"]![0]!["amount"], (string?)answer["covers"]![0]!["amount"]));
+        // An invoice that was made here has no source, so it covers nothing.
+        await Invoices.IssueAsync(eero, await Invoices.SaveDraftAsync(eero, null, 0, Form(10m)), 1);
+        answer = JsonNode.Parse(await GetAsync("/api/suite/cashflow?from=2027-02-01&to=2027-02-28"))!;
+        Assert.Equal((2, 1), (answer["items"]!.AsArray().Count, answer["covers"]!.AsArray().Count));
+    }
+}

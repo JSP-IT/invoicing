@@ -1,0 +1,89 @@
+@page "/reports"
+@inherits WorkPage
+@inject ReportService Reports
+@inject ClockService Clocks
+
+<PageTitle>@T["nav.reports"] – @T["app.name"]</PageTitle>
+<div class="page-head"><div><h1>@T["nav.reports"]</h1><p>@T["reports.subtitle"]</p></div></div>
+
+<Ready>
+<div class="stack">
+    <form class="card card-body filters" @onsubmit="() => TryAsync(LoadAsync)">
+        <div class="field"><label for="r-from">@T["reports.from"]</label><input id="r-from" type="date" class="input" @bind="from" /></div>
+        <div class="field"><label for="r-to">@T["reports.to"]</label><input id="r-to" type="date" class="input" @bind="to" /></div>
+        <div class="form-actions"><button type="submit" class="btn btn-primary">@T["reports.show"]</button></div>
+    </form>
+    @if (Message is not null)
+    {
+        <div class="alert alert-error" role="alert">@Message</div>
+    }
+    @if (report is not null)
+    {
+        <section class="card" aria-labelledby="r-vat">
+            <div class="card-head"><h2 id="r-vat">@T["reports.vat"]</h2></div>
+            <TotalsTable Totals="report.Vat" />
+            <p class="card-body hint">@T["reports.vat_hint"]</p>
+        </section>
+        <section class="card" aria-labelledby="r-invoices">
+            <div class="card-head"><h2 id="r-invoices">@T["reports.invoices", report.Invoices.Count]</h2><a class="btn btn-secondary" id="r-invoices-csv" href="/reports/invoices.csv?@Range" download>@T["reports.csv"]</a></div>
+            <div class="table-wrap">
+                <table class="table">
+                    <thead><tr><th scope="col">@T["invoice.number"]</th><th scope="col">@T["invoice.date"]</th><th scope="col">@T["invoice.customer"]</th><th scope="col" class="num">@T["totals.net"]</th><th scope="col" class="num">@T["totals.vat"]</th><th scope="col" class="num">@T["totals.gross"]</th></tr></thead>
+                    <tbody>
+                        @foreach (var invoice in report.Invoices)
+                        {
+                            <tr>
+                                <td class="nowrap"><a href="/invoices/@invoice.Id">@invoice.Number</a>@(invoice.Kind == InvoiceKind.CreditNote ? $" ({T["state.credit_note"]})" : "")</td>
+                                <td class="nowrap">@Formats.Date(invoice.IssueDate!.Value)</td>
+                                <td>@invoice.Buyer.Name</td>
+                                <td class="num">@Formats.Money(invoice.NetTotal)</td>
+                                <td class="num">@Formats.Money(invoice.VatTotal)</td>
+                                <td class="num">@Formats.Money(invoice.GrossTotal)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        <section class="card" aria-labelledby="r-payments">
+            <div class="card-head"><h2 id="r-payments">@T["reports.payments", Formats.Money(report.Payments.Sum(p => p.Payment.Amount))]</h2><a class="btn btn-secondary" href="/reports/payments.csv?@Range" download>@T["reports.csv"]</a></div>
+            <div class="table-wrap">
+                <table class="table">
+                    <thead><tr><th scope="col">@T["payments.date"]</th><th scope="col">@T["invoice.number"]</th><th scope="col">@T["invoice.customer"]</th><th scope="col">@T["payments.note"]</th><th scope="col" class="num">@T["payments.amount"]</th></tr></thead>
+                    <tbody>
+                        @foreach (var (payment, invoice) in report.Payments)
+                        {
+                            <tr>
+                                <td class="nowrap">@Formats.Date(payment.Date)</td>
+                                <td class="nowrap"><a href="/invoices/@invoice.Id">@invoice.Number</a></td>
+                                <td>@invoice.Buyer.Name</td>
+                                <td>@payment.Note</td>
+                                <td class="num">@Formats.Money(payment.Amount)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
+</div>
+</Ready>
+
+@code {
+    private PeriodReport? report;
+    private DateOnly? from;
+    private DateOnly? to;
+
+    private string Range => $"from={SuiteApi.Day(report!.From)}&to={SuiteApi.Day(report.To)}";
+
+    protected override Task OnInitializedAsync() => TryAsync(async actor =>
+    {
+        // This month so far.
+        var today = await Clocks.TodayAsync();
+        (from, to) = (new(today.Year, today.Month, 1), today);
+        await LoadAsync(actor);
+    });
+
+    private async Task LoadAsync(Actor actor) =>
+        report = from is { } first && to is { } last ? await Reports.PeriodAsync(actor, first, last) : throw new WorkException("period");
+}

@@ -1,0 +1,97 @@
+@inherits LayoutComponentBase
+@using Microsoft.AspNetCore.Components.Sections
+@inject NavigationManager Navigation
+@inject SuiteSettings Suite
+
+<a class="skip-link" href="@SkipHref">@T["nav.skip"]</a>
+<header class="topbar">
+    <div class="topbar-inner">
+        @if (Suite.SuiteUrl.Length > 0)
+        {
+            <a class="suite-link" href="@(Suite.SuiteUrl + "/")" aria-label="@T["sso.suite_link"]">
+                <span aria-hidden="true">←</span>
+                <span>@T["sso.suite_link"]</span>
+            </a>
+        }
+        <a class="brand" href="/">
+            <img src="favicon.svg" alt="" />
+            <span>@T["app.name"]</span>
+        </a>
+        @if (Suite.Isolated)
+        {
+            <AuthorizeView Roles="Admin" Context="admin"><span class="isolated-badge">@T["isolated.badge"]</span></AuthorizeView>
+        }
+        <AuthorizeView>
+            <Authorized>
+                <nav class="nav" aria-label="@T["nav.main"]">
+                    <NavLink href="/" Match="NavLinkMatch.All" class="@InvoicesClass">@T["nav.invoices"]</NavLink>
+                    <NavLink href="/customers">@T["nav.customers"]</NavLink>
+                    <NavLink href="/reports">@T["nav.reports"]</NavLink>
+                </nav>
+                <div class="nav-right">
+                    @if (Suite.SuiteUrl.Length > 0)
+                    {
+                        <SectionOutlet SectionName="@SuiteBar.BellSection" />
+                    }
+                    <LanguageSwitch />
+                    @if (context.User.IsAdmin())
+                    {
+                        <details class="menu">
+                            <summary>@T["nav.admin"]</summary>
+                            <div class="menu-list">
+                                <a href="/admin/users">@T["nav.users"]</a>
+                                <a href="/admin/settings">@T["nav.settings"]</a>
+                                <a href="/admin/audit">@T["nav.audit"]</a>
+                            </div>
+                        </details>
+                    }
+                    <details class="menu">
+                        <summary><span class="menu-name">@context.User.Identity?.Name</span></summary>
+                        <div class="menu-list">
+                            <a href="/account">@T["nav.account"]</a>
+                            <form method="post" action="/logout">
+                                <AntiforgeryToken />
+                                <button type="submit">@T["nav.sign_out"]</button>
+                            </form>
+                        </div>
+                    </details>
+                </div>
+                <details class="mobile-nav">
+                    <summary>☰ @T["nav.menu"]</summary>
+                    <nav aria-label="@T["nav.main"]">
+                        <NavLink href="/" Match="NavLinkMatch.All" class="@InvoicesClass">@T["nav.invoices"]</NavLink>
+                        <NavLink href="/customers">@T["nav.customers"]</NavLink>
+                        <NavLink href="/reports">@T["nav.reports"]</NavLink>
+                        @if (context.User.IsAdmin())
+                        {
+                            <NavLink href="/admin/users">@T["nav.users"]</NavLink>
+                            <NavLink href="/admin/settings">@T["nav.settings"]</NavLink>
+                            <NavLink href="/admin/audit">@T["nav.audit"]</NavLink>
+                        }
+                        <NavLink href="/account">@T["nav.account"]</NavLink>
+                        <form method="post" action="/logout">
+                            <AntiforgeryToken />
+                            <button type="submit">@T["nav.sign_out"] (@context.User.Identity?.Name)</button>
+                        </form>
+                    </nav>
+                </details>
+            </Authorized>
+        </AuthorizeView>
+    </div>
+</header>
+<AuthorizeView>
+    <Authorized>
+        <SuiteBar />
+    </Authorized>
+</AuthorizeView>
+<main id="main" tabindex="-1">
+    @Body
+</main>
+<footer class="footer">@T["app.footer"]</footer>
+
+@code {
+    /// <summary>The pages of one invoice belong to the list too.</summary>
+    private string InvoicesClass => Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith("invoices/", StringComparison.Ordinal) ? "active" : "";
+
+    private string SkipHref => $"{Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0]}#main";
+}

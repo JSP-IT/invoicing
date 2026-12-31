@@ -1,0 +1,128 @@
+@page "/customers"
+@inherits WorkPage
+@inject CustomerService Customers
+@inject SuiteDirectory Directory
+
+<PageTitle>@T["nav.customers"] – @T["app.name"]</PageTitle>
+<div class="page-head">
+    <h1>@T["nav.customers"]</h1>
+    @if (canEdit && form is null)
+    {
+        <button type="button" class="btn btn-primary" id="new-customer" disabled="@(!RendererInfo.IsInteractive)" @onclick="() => Edit(new() { Name = string.Empty })">@T["customers.new"]</button>
+    }
+</div>
+
+<Ready>
+<div class="stack">
+    @if (Message is not null)
+    {
+        <div class="alert alert-error" role="alert">@Message</div>
+    }
+    @if (form is not null)
+    {
+        <form class="card card-body stack" id="customer-form" @onsubmit="SaveAsync">
+            <h2>@(form.Id == 0 ? T["customers.new"] : T["customers.edit", form.Name])</h2>
+            @if (form.Source.IsSet)
+            {
+                <p>@T["customer.from"]: <SourceLink App="@form.Source.App" Title="@form.Source.Title" Url="@form.Source.Url" />
+                    <button type="button" class="btn btn-ghost btn-sm" @onclick="() => form.Source = new()">@T["app.unlink"]</button>
+                    @if (Directory.Enabled)
+                    {
+                        <button type="button" class="btn btn-ghost btn-sm" id="c-refresh" @onclick="RefreshAsync">@T["customers.refresh"]</button>
+                    }
+                </p>
+                @if (notice is not null)
+                {
+                    <p class="hint" role="status">@T[notice]</p>
+                }
+            }
+            else if (Directory.Enabled)
+            {
+                <CustomerSearch Label="@T["directory.find"]" OnPick="found => CustomerService.Take(form, found)" />
+            }
+            <div class="form-grid">
+                <div class="field"><label for="c-name">@T["customer.name"]</label><input id="c-name" class="input" maxlength="200" required @bind="form.Name" /></div>
+                <div class="field"><label for="c-business">@T["customer.business_id"]</label><input id="c-business" class="input" maxlength="50" @bind="form.BusinessId" /></div>
+                <div class="field"><label for="c-vatid">@T["customer.vat_id"]</label><input id="c-vatid" class="input" maxlength="20" @bind="form.VatId" /></div>
+                <div class="field"><label for="c-number">@T["customer.number"]</label><input id="c-number" class="input" maxlength="40" @bind="form.CustomerNumber" /></div>
+                <div class="field"><label for="c-address">@T["customer.address"]</label><textarea id="c-address" class="input" maxlength="500" rows="3" @bind="form.Address"></textarea></div>
+                <div class="field"><label for="c-billing">@T["customer.billing_address"]</label><textarea id="c-billing" class="input" maxlength="500" rows="3" @bind="form.BillingAddress"></textarea><span class="hint">@T["customer.billing_hint"]</span></div>
+                <div class="field"><label for="c-contact">@T["customer.contact"]</label><input id="c-contact" class="input" maxlength="150" @bind="form.ContactPerson" /></div>
+                <div class="field"><label for="c-email">@T["customer.email"]</label><input id="c-email" class="input" maxlength="255" @bind="form.Email" /></div>
+                <div class="field"><label for="c-billing-email">@T["customer.billing_email"]</label><input id="c-billing-email" class="input" maxlength="255" @bind="form.BillingEmail" /></div>
+                <div class="field"><label for="c-phone">@T["customer.phone"]</label><input id="c-phone" class="input" maxlength="50" @bind="form.Phone" /></div>
+                <div class="field"><label for="c-term">@T["edit.term"]</label><input id="c-term" type="number" min="0" max="365" class="input" @bind="form.PaymentTermDays" /><span class="hint">@T["customer.term_hint"]</span></div>
+            </div>
+            <label class="check"><input id="c-person" type="checkbox" @bind="form.IsPerson" /> <span>@T["customer.person"]</span></label>
+            <label class="check"><input id="c-active" type="checkbox" @bind="form.IsActive" /> <span>@T["customer.active"]</span></label>
+            <p class="hint">@T["customers.hint"]</p>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">@T["app.save"]</button>
+                <button type="button" class="btn btn-ghost" @onclick="() => form = null">@T["app.cancel"]</button>
+            </div>
+        </form>
+    }
+    <section class="card table-wrap">
+        @if (customers.Count == 0)
+        {
+            <p class="card-body muted">@T["customers.none"]</p>
+        }
+        else
+        {
+            <table class="table">
+                <thead><tr><th scope="col">@T["customer.name"]</th><th scope="col">@T["customer.number"]</th><th scope="col">@T["customer.business_id"]</th><th scope="col">@T["customer.from"]</th><th scope="col">@T["admin.status"]</th><th scope="col"><span class="sr-only">@T["app.actions"]</span></th></tr></thead>
+                <tbody>
+                    @foreach (var customer in customers)
+                    {
+                        <tr>
+                            <td>@customer.Name @if (customer.IsDemo) { <span class="badge">@T["demo.badge"]</span> }</td>
+                            <td class="nowrap">@customer.CustomerNumber</td>
+                            <td class="nowrap">@customer.BusinessId</td>
+                            <td>@if (customer.Source.IsSet) { <SourceLink App="@customer.Source.App" Url="@customer.Source.Url" /> }</td>
+                            <td>@T[customer.IsActive ? "admin.active" : "admin.inactive"]</td>
+                            <td class="num">
+                                @if (canEdit)
+                                {
+                                    <button type="button" class="btn btn-ghost btn-sm" aria-label="@T["customers.edit", customer.Name]" @onclick="() => EditAsync(customer.Id)">@T["app.edit"]</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </section>
+</div>
+</Ready>
+
+@code {
+    private List<Customer> customers = [];
+    private Customer? form;
+    private bool canEdit;
+    private string? notice;
+
+    protected override Task OnInitializedAsync() => TryAsync(LoadAsync);
+
+    private async Task LoadAsync(Actor actor) => (canEdit, customers) = (actor.CanEdit, await Customers.ListAsync(actor, activeOnly: false));
+
+    private void Edit(Customer customer) => (form, notice) = (customer, null);
+
+    private Task EditAsync(int id) => TryAsync(async actor => Edit(await Customers.GetAsync(actor, id)));
+
+    private async Task RefreshAsync()
+    {
+        var (found, problem) = await Directory.LookupAsync((await AuthState).User, form!.Source.App!, form.Source.Id!, Text.CurrentLanguage);
+        if (found is not null)
+        {
+            CustomerService.Take(form, found);
+        }
+        notice = problem ?? "customers.refreshed";
+    }
+
+    private Task SaveAsync() => TryAsync(async actor =>
+    {
+        await Customers.SaveAsync(actor, form!);
+        form = null;
+        await LoadAsync(actor);
+    });
+}

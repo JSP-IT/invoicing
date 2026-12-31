@@ -1,0 +1,57 @@
+@inject SuiteProjects Projects
+
+@* Finds a project in Project Management. *@
+<div class="field">
+    <label for="m-find">@Label</label>
+    <div class="form-actions">
+        <input id="m-find" type="search" class="input" maxlength="@SuiteProjects.MaxQuery" @bind="query" />
+        <button id="m-search" type="button" class="btn btn-secondary" @onclick="FindAsync">@T["directory.search"]</button>
+    </div>
+    <div role="status">
+        @if (found?.Problem is { } problem)
+        {
+            <p class="hint">@T[problem]</p>
+        }
+        else if (found is { Projects.Count: 0 })
+        {
+            <p class="hint">@T["projects.none"]</p>
+        }
+        else if (found is not null)
+        {
+            <p class="hint">@T["projects.choose"]</p>
+        }
+    </div>
+    @if (found is { Projects.Count: > 0 })
+    {
+        <ul class="card-list" id="m-found">
+            @foreach (var project in found.Projects)
+            {
+                <li>
+                    <button type="button" class="btn btn-ghost btn-sm" @onclick="() => PickAsync(project)">@project.Title</button>
+                </li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    private string query = "";
+    private ProjectsResult? found;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = "";
+
+    [Parameter]
+    public EventCallback<SuiteProject> OnPick { get; set; }
+
+    private async Task FindAsync() => found = await Projects.SearchAsync((await AuthState).User, query, Text.CurrentLanguage);
+
+    private Task PickAsync(SuiteProject project)
+    {
+        found = null;
+        return OnPick.InvokeAsync(project);
+    }
+}

@@ -1,0 +1,113 @@
+@page "/invoices/{Id:int}/credit"
+@attribute [Authorize(Roles = "Editor,Admin")]
+@inherits WorkPage
+@inject InvoiceService Invoices
+@inject NavigationManager Navigation
+
+<PageTitle>@T["credit.title"] – @T["app.name"]</PageTitle>
+<div class="page-head">
+    <div>
+        <h1>@T["credit.title"]</h1>
+        <p>@if (view is not null) { <a href="/invoices/@Id">@T["invoice.issued_title", view.Invoice.Number]</a> <span>· @view.Invoice.Buyer.Name</span> }</p>
+    </div>
+</div>
+@if (Message is not null)
+{
+    <div class="alert alert-error mb-1" role="alert">@Message</div>
+}
+@if (view is null)
+{
+    return;
+}
+
+<Ready>
+<form class="stack" @onsubmit="SaveAsync">
+    <section class="card">
+        <div class="card-head">
+            <p>@T["credit.text"]</p>
+            <button type="button" class="btn btn-secondary" id="credit-all" @onclick="All">@T["credit.all"]</button>
+        </div>
+        <div class="table-wrap">
+            <table class="table credit-rows">
+                <thead>
+                    <tr>
+                        <th scope="col">@T["row.name"]</th>
+                        <th scope="col" class="num">@T["credit.amount"]</th>
+                        <th scope="col" class="num">@T["credit.remaining"]</th>
+                        <th scope="col" class="num">@T[view.Invoice.PricesIncludeVat ? "credit.credit_gross" : "credit.credit_net"]</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var part in parts)
+                    {
+                        <tr>
+                            <td>@part.Row.Name</td>
+                            <td class="num" data-label="@T["credit.amount"]">@Formats.Money(part.Row.Amount)</td>
+                            <td class="num" data-label="@T["credit.remaining"]">@Formats.Money(part.Remaining)</td>
+                            <td class="num" data-label="@T[view.Invoice.PricesIncludeVat ? "credit.credit_gross" : "credit.credit_net"]"><input class="input input-sm num amount-input" inputmode="decimal" maxlength="20" aria-label="@T["credit.amount_of", part.Row.Name]" disabled="@(part.Remaining == 0m)" @bind="part.Text" /></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+    <section class="card card-body stack">
+        <div class="field">
+            <label for="c-reason">@T["credit.reason"]</label>
+            <input id="c-reason" class="input" maxlength="500" @bind="reason" />
+            <span class="hint">@T["credit.reason_hint"]</span>
+        </div>
+        @if (view.Invoice.Rows.Exists(r => r.Hours.Exists(h => h.ReleasedUtc is null)))
+        {
+            <label class="check"><input id="c-hours" type="checkbox" @bind="freeHours" /> <span>@T["credit.free_hours"]</span></label>
+        }
+        <p class="hint">@T["credit.final"]</p>
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">@T["credit.button"]</button>
+            <a class="btn btn-ghost" href="/invoices/@Id">@T["app.cancel"]</a>
+        </div>
+    </section>
+</form>
+</Ready>
+
+@code {
+    private InvoiceView? view;
+    private List<Part> parts = [];
+    private string? reason;
+    private bool freeHours;
+
+    [Parameter]
+    public int Id { get; set; }
+
+    protected override Task OnInitializedAsync() => TryAsync(async actor =>
+    {
+        var found = await Invoices.GetAsync(actor, Id);
+        if (found.Invoice.IsDraft || found.Invoice.Kind != InvoiceKind.Invoice)
+        {
+            throw new WorkException("credit_state");
+        }
+        view = found;
+        parts = [.. found.Invoice.Rows.OrderBy(r => r.Position).Select(r => new Part(r, r.Amount - found.CreditedByRow.GetValueOrDefault(r.Id)))];
+    });
+
+    private void All() => parts.ForEach(p => p.Text = RowForm.Cents(p.Remaining));
+
+    private async Task SaveAsync()
+    {
+        var note = 0;
+        if (await TryAsync(async actor => note = await Invoices.CreditAsync(actor, Id,
+            [.. parts.Select(p => new CreditPart(p.Row.Id, string.IsNullOrWhiteSpace(p.Text) ? 0m : Input.TryNumber(p.Text, 2, out var amount) ? amount : throw new WorkException("payment_amount")))], reason, freeHours)))
+        {
+            Navigation.NavigateTo($"/invoices/{note}");
+        }
+    }
+
+    private sealed class Part(InvoiceRow row, decimal remaining)
+    {
+        public InvoiceRow Row => row;
+
+        public decimal Remaining => remaining;
+
+        public string Text { get; set; } = "0";
+    }
+}

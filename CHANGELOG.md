@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+The first version, [0.1.0](#010---not-released-yet), has not been released yet.
+
+## [0.1.0] - Not released yet
+
+### Added
+
+- **Invoices**: drafts with rows, discounts, several VAT rates, reverse charge, EU supply and sales without VAT, in euros.
+- **Issuing** with a running number without gaps, a date, a due date and a Finnish reference number. An issued invoice, its rows,
+  the seller's and the customer's details, the totals and the PDF do not change; the database refuses it too.
+- **Credit notes** for the whole invoice or a part of it, with a reference to the invoice and a reason.
+- **Payments** recorded by hand. A removed payment stays visible with the reason.
+- **PDF** in Finnish and English with embedded fonts, and the digits of the bank bar code as text.
+- **Customers**, and **VAT rates** with the days they are in force.
+- **Reports** of a period with CSV files for accounting.
+- **Audit log**, example data with numbers of its own, and a personal data export.
+- **Business Suite**: single sign-on, the dashboard's figures, day, agenda and notifications, invoice drafts from other apps, the
+  invoices of a project and of a customer, the expected payments with what they replace, example data, and export and import.
+- **From other apps**: customers from several apps, items of price lists, projects with their hourly rate, and approved billable hours.
+  The same hours are on one live invoice, and they are checked again before issuing.
+- **Isolated mode** without any outbound connections.
+- SQLite and PostgreSQL, Finnish and English, light and dark theme.

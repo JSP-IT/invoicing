@@ -1,0 +1,140 @@
+@page "/"
+@inherits WorkPage
+@inject InvoiceService Invoices
+@inject ClockService Clocks
+@inject NavigationManager Navigation
+
+<PageTitle>@T["nav.invoices"] – @T["app.name"]</PageTitle>
+<div class="page-head">
+    <h1>@T["nav.invoices"]</h1>
+    <AuthorizeView>
+        @if (context.User.CanEdit())
+        {
+            <a class="btn btn-primary" href="/invoices/new">@T["list.new"]</a>
+        }
+    </AuthorizeView>
+</div>
+
+@if (Message is not null)
+{
+    <div class="alert alert-error" role="alert">@Message</div>
+}
+<div class="stack">
+    <div class="row-between">
+        <nav class="chips" aria-label="@T["list.filter"]">
+            @foreach (var filter in Enum.GetValues<InvoiceFilter>())
+            {
+                <a class="chip" href="@Address(filter, Query, 0)" aria-current="@(filter == chosen ? "page" : null)">@T["filter." + Name(filter)]</a>
+            }
+        </nav>
+        <Ready>
+            <form class="row" role="search" @onsubmit="Search">
+                <label class="sr-only" for="i-search">@T["list.search"]</label>
+                <input id="i-search" type="search" class="input search-input" maxlength="100" placeholder="@T["list.search"]" @bind="text" />
+                <button type="submit" class="btn btn-secondary">@T["directory.search"]</button>
+            </form>
+        </Ready>
+    </div>
+    <section class="card">
+        @if (items is { Count: 0 })
+        {
+            <p class="card-body muted">@T["list.none"]</p>
+        }
+        else if (items is not null)
+        {
+            <div class="table-wrap">
+                <table class="table invoices">
+                    <thead>
+                        <tr>
+                            <th scope="col">@T["invoice.number"]</th>
+                            <th scope="col">@T["invoice.customer"]</th>
+                            <th scope="col">@T["invoice.title"]</th>
+                            <th scope="col">@T["invoice.date"]</th>
+                            <th scope="col">@T["invoice.due"]</th>
+                            <th scope="col" class="num">@T["invoice.total"]</th>
+                            <th scope="col" class="num">@T["invoice.open"]</th>
+                            <th scope="col">@T["invoice.state"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var invoice in items)
+                        {
+                            <tr>
+                                <td class="nowrap"><a href="/invoices/@invoice.Id">@(invoice.Number ?? T["list.draft"])</a></td>
+                                <td>@invoice.Buyer.Name</td>
+                                <td>@invoice.Title</td>
+                                <td class="nowrap">@(invoice.IssueDate is { } issued ? Formats.Date(issued) : "")</td>
+                                <td class="nowrap" data-label="@T["invoice.due"]">@(invoice is { Kind: InvoiceKind.Invoice, DueDate: { } due } ? Formats.Date(due) : "")</td>
+                                <td class="num">@Formats.Money(invoice.GrossTotal)</td>
+                                <td class="num" data-label="@T["invoice.open"]">@(invoice.OpenAmount != 0m ? Formats.Money(invoice.OpenAmount) : "")</td>
+                                <td><StateBadge Invoice="invoice" Today="today" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+    @if (Number > 0 || more)
+    {
+        <nav class="pager" aria-label="@T["list.pages"]">
+            @if (Number > 0)
+            {
+                <a class="btn btn-secondary" href="@Address(chosen, Query, Number - 1)">← @T["list.newer"]</a>
+            }
+            @if (more)
+            {
+                <a class="btn btn-secondary ml-auto" href="@Address(chosen, Query, Number + 1)">@T["list.older"] →</a>
+            }
+        </nav>
+    }
+</div>
+
+@code {
+    private List<Invoice>? items;
+    private bool more;
+    private InvoiceFilter chosen;
+    private DateOnly today;
+    private string? text;
+
+    [SupplyParameterFromQuery]
+    public string? Filter { get; set; }
+
+    [SupplyParameterFromQuery(Name = "q")]
+    public string? Query { get; set; }
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int? PageNumber { get; set; }
+
+    private int Number => Math.Clamp(PageNumber ?? 0, 0, 100_000);
+
+    protected override Task OnParametersSetAsync() => TryAsync(async actor =>
+    {
+        chosen = Enum.GetValues<InvoiceFilter>().FirstOrDefault(f => Name(f) == Filter);
+        text = Query;
+        today = await Clocks.TodayAsync();
+        (items, more) = await Invoices.ListAsync(actor, chosen, Query is { Length: > 100 } ? Query[..100] : Query, Number);
+    });
+
+    private void Search() => Navigation.NavigateTo(Address(chosen, text, 0));
+
+    private static string Name(InvoiceFilter filter) => System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(filter.ToString());
+
+    private static string Address(InvoiceFilter filter, string? query, int page)
+    {
+        var parts = new List<string>();
+        if (filter != InvoiceFilter.All)
+        {
+            parts.Add("filter=" + Name(filter));
+        }
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            parts.Add("q=" + Uri.EscapeDataString(query.Trim()));
+        }
+        if (page > 0)
+        {
+            parts.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"page={page}"));
+        }
+        return parts.Count > 0 ? "/?" + string.Join('&', parts) : "/";
+    }
+}
