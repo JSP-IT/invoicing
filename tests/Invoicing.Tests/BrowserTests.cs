@@ -152,6 +152,8 @@ public sealed partial class BrowserTests
             await veera.FillAsync("#r-to", "2027-02-28");
             await veera.GetByRole(AriaRole.Button, new() { Name = "Show" }).ClickAsync();
             await Expect(veera.GetByRole(AriaRole.Link, new() { Name = "1002", Exact = true })).ToBeVisibleAsync();
+            // The invoices are there already for the period the page opened with, so the link tells when the chosen one is shown.
+            await Expect(veera.Locator("#r-invoices-csv")).ToHaveAttributeAsync("href", new System.Text.RegularExpressions.Regex("from=2027-02-01&to=2027-02-28"));
             var download = await veera.RunAndWaitForDownloadAsync(() => veera.ClickAsync("#r-invoices-csv"));
             Assert.Equal("invoices-2027-02-01-2027-02-28.csv", download.SuggestedFilename);
             var lines = await File.ReadAllLinesAsync(await download.PathAsync());
