@@ -1,0 +1,145 @@
+@page "/admin/settings"
+@inherits WorkPage
+@inject AdminService Admin
+@inject SuiteSettings Suite
+
+<PageTitle>@T["nav.settings"] – @T["app.name"]</PageTitle>
+<div class="page-head"><h1>@T["nav.settings"]</h1></div>
+
+@if (Suite.Isolated)
+{
+    <div class="alert alert-info mb-1" role="note">@T["isolated.notice"]</div>
+}
+
+<Ready>
+<div class="stack">
+@if (Message is not null)
+{
+    <div class="alert alert-error" role="alert">@Message</div>
+}
+else if (saved)
+{
+    <div class="alert alert-ok" role="status">@T["account.saved"]</div>
+}
+<form class="card card-body stack" id="settings-form" @onsubmit="SaveAsync">
+    <h2>@T["settings.seller"]</h2>
+    <p class="hint">@T["settings.seller_hint"]</p>
+    <div class="form-grid">
+        <div class="field"><label for="s-name">@T["settings.name"]</label><input id="s-name" class="input" maxlength="150" @bind="form.Seller.Name" /></div>
+        <div class="field"><label for="s-business">@T["customer.business_id"]</label><input id="s-business" class="input" maxlength="50" @bind="form.Seller.BusinessId" /></div>
+        <div class="field"><label for="s-vatid">@T["customer.vat_id"]</label><input id="s-vatid" class="input" maxlength="20" @bind="form.Seller.VatId" /><span class="hint">@T["settings.vat_id_hint"]</span></div>
+        <div class="field"><label for="s-address">@T["customer.address"]</label><textarea id="s-address" class="input" maxlength="500" rows="3" @bind="form.Seller.Address"></textarea></div>
+        <div class="field"><label for="s-email">@T["customer.email"]</label><input id="s-email" class="input" maxlength="255" @bind="form.Seller.Email" /></div>
+        <div class="field"><label for="s-phone">@T["customer.phone"]</label><input id="s-phone" class="input" maxlength="50" @bind="form.Seller.Phone" /></div>
+        <div class="field"><label for="s-website">@T["settings.website"]</label><input id="s-website" class="input" maxlength="200" @bind="form.Seller.Website" /></div>
+        <div class="field wide"><label for="s-iban">IBAN</label><input id="s-iban" class="input" maxlength="42" @bind="form.Seller.Iban" /></div>
+        <div class="field"><label for="s-bic">BIC</label><input id="s-bic" class="input" maxlength="11" @bind="form.Seller.Bic" /></div>
+    </div>
+    <div class="field"><label for="s-terms">@T["settings.terms"]</label><textarea id="s-terms" class="input" maxlength="500" rows="2" @bind="form.Seller.Terms"></textarea><span class="hint">@T["settings.terms_hint"]</span></div>
+    <label class="check"><input id="s-registered" type="checkbox" @bind="form.Seller.VatRegistered" /> <span>@T["settings.registered"]</span></label>
+    <p class="hint">@T["settings.registered_hint"]</p>
+
+    <h2>@T["settings.invoices"]</h2>
+    <div class="form-grid">
+        <div class="field"><label for="s-term">@T["edit.term"]</label><input id="s-term" type="number" min="0" max="365" class="input" @bind="form.PaymentTermDays" /></div>
+        <div class="field"><label for="s-prefix">@T["settings.prefix"]</label><input id="s-prefix" class="input" maxlength="10" @bind="form.NumberPrefix" /><span class="hint">@T["settings.prefix_hint"]</span></div>
+        <div class="field"><label for="s-next">@T["settings.next"]</label><input id="s-next" type="number" min="@Settings.MinNumber" class="input" @bind="form.NextNumber" /><span class="hint">@T["settings.next_hint"]</span></div>
+        <div class="field"><label for="s-zone">@T["settings.time_zone"]</label><TimeZoneInput Id="s-zone" @bind-Value="form.TimeZoneId" /><span class="hint">@T["settings.time_zone_hint"]</span></div>
+    </div>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">@T["app.save"]</button></div>
+</form>
+
+<section class="card" aria-labelledby="rates-title">
+    <div class="card-head"><h2 id="rates-title">@T["rates.title"]</h2></div>
+    <p class="card-body hint">@T["rates.hint"]</p>
+    <div class="table-wrap">
+        <table class="table table-compact" id="rates">
+            <thead><tr><th scope="col" class="num">@T["rates.rate"]</th><th scope="col">@T["rates.from"]</th><th scope="col">@T["rates.to"]</th><th scope="col"><span class="sr-only">@T["app.actions"]</span></th></tr></thead>
+            <tbody>
+                @foreach (var rate in rates)
+                {
+                    <tr>
+                        <td class="num">@Formats.Percent(rate.Rate)</td>
+                        <td>@(rate.ValidFrom is { } start ? Formats.Date(start) : "–")</td>
+                        <td>@(rate.ValidTo is { } end ? Formats.Date(end) : "–")</td>
+                        <td class="num">
+                            <button type="button" class="btn btn-ghost btn-sm" aria-label="@T["rates.edit", Formats.Percent(rate.Rate)]" @onclick="() => (rateId, percent, from, to) = (rate.Id, RowForm.Text(rate.Rate), rate.ValidFrom, rate.ValidTo)">@T["app.edit"]</button>
+                            <button type="button" class="btn btn-ghost btn-sm" aria-label="@T["rates.delete", Formats.Percent(rate.Rate)]" @onclick="() => DeleteRateAsync(rate.Id)">@T["app.delete"]</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <form class="card-body border-top filters" id="rate-form" @onsubmit="SaveRateAsync">
+        <div class="field"><label for="v-rate">@T["rates.rate"] (%)</label><input id="v-rate" class="input" inputmode="decimal" maxlength="10" @bind="percent" /></div>
+        <div class="field"><label for="v-from">@T["rates.from"]</label><input id="v-from" type="date" class="input" @bind="from" /></div>
+        <div class="field"><label for="v-to">@T["rates.to"]</label><input id="v-to" type="date" class="input" @bind="to" /></div>
+        <div class="form-actions">
+            <button type="submit" class="btn btn-secondary">@T[rateId is null ? "rates.add" : "app.save"]</button>
+            @if (rateId is not null)
+            {
+                <button type="button" class="btn btn-ghost" @onclick="ClearRate">@T["app.cancel"]</button>
+            }
+        </div>
+    </form>
+</section>
+
+@if (hasDemo)
+{
+    <section class="card card-body stack-sm" id="demo">
+        <h2>@T["demo.title"]</h2>
+        <p>@T["demo.text"]</p>
+        <div class="form-actions"><button type="button" class="btn btn-danger" id="remove-demo" @onclick="RemoveDemoAsync">@T["demo.remove"]</button></div>
+    </section>
+}
+</div>
+</Ready>
+
+@code {
+    private SettingsForm form = new();
+    private List<VatRate> rates = [];
+    private bool saved;
+    private bool hasDemo;
+    private int? rateId;
+    private string? percent;
+    private DateOnly? from;
+    private DateOnly? to;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var settings = await Admin.SettingsAsync();
+        form = new() { Seller = settings.Seller.Copy(), TimeZoneId = settings.TimeZoneId, PaymentTermDays = settings.PaymentTermDays, NumberPrefix = settings.NumberPrefix, NextNumber = settings.NextNumber };
+        form.Seller.Iban = BankReference.FormatIban(form.Seller.Iban ?? "");
+        rates = await Admin.VatRatesAsync();
+        hasDemo = await Admin.HasDemoAsync();
+    }
+
+    private async Task DoAsync(Func<Actor, Task> action)
+    {
+        saved = await TryAsync(action);
+        if (saved)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private Task SaveAsync() => DoAsync(actor => Admin.SaveSettingsAsync(actor, form));
+
+    private void ClearRate() => (rateId, percent, from, to) = (null, null, null, null);
+
+    private async Task SaveRateAsync()
+    {
+        await DoAsync(actor => Admin.SaveVatRateAsync(actor, rateId, percent, from, to));
+        if (saved)
+        {
+            ClearRate();
+        }
+    }
+
+    private Task DeleteRateAsync(int id) => DoAsync(actor => Admin.DeleteVatRateAsync(actor, id));
+
+    private Task RemoveDemoAsync() => DoAsync(actor => Admin.RemoveDemoAsync(actor));
+}

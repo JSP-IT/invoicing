@@ -1,0 +1,160 @@
+using System.Globalization;
+using Invoicing.Core;
+using Invoicing.Data;
+using Invoicing.Domain;
+using Invoicing.Work;
+using Microsoft.EntityFrameworkCore;
+
+namespace Invoicing.Suite;
+
+/// <summary>The invoices of a project. Invoiced is without VAT and outstanding with it.</summary>
+public sealed record ProjectInvoices(string Project, int Count, string Invoiced, string Outstanding, int Drafts);
+
+public sealed record ProjectInvoicesResponse(int Contract, string App, string Name, string Currency, IReadOnlyList<ProjectInvoices> Items);
+
+public sealed record CustomerRecord(string Id, string Kind, string Title, string Status, string StatusText, string Date, string Url);
+
+public sealed record CustomerRecordsResponse(int Contract, string App, string Name, int Total, IReadOnlyList<CustomerRecord> Items);
+
+/// <summary>
+/// An expected payment. It has no "origin": a cover also takes the place of records whose origin it covers, so an invoice
+/// that named the quotation it was made from could be covered by itself.
+/// </summary>
+public sealed record CashflowItem(string Id, string Source, string Direction, string Date, string Amount, string? Vat, string Title, string Counterparty, string Status, int? Probability, string Url);
+
+/// <summary>
+/// So much, with VAT, of what the record of the other app promised is on the invoice now, with the invoice's due date, name
+/// and address. The contract's "item", one payment of a repeating contract, is left out: no app tells it with a draft.
+/// </summary>
+public sealed record CashflowCover(string By, string App, string Source, string Amount, string Date, string Title, string Url);
+
+public sealed record CashflowResponse(int Contract, string App, string Name, string Currency, IReadOnlyList<CashflowItem> Items, IReadOnlyList<CashflowCover> Covers);
+
+/// <summary>What the other apps read about invoices (integration contract 1): a project's sums, a customer's invoices and the expected payments.</summary>
+public static class SuiteRecords
+{
+    public const string ProjectsPath = "/api/suite/project-invoices";
+    public const string CustomerPath = "/api/suite/customer-records";
+    public const string CashflowPath = "/api/suite/cashflow";
+
+    /// <summary>The app that owns the customers' ids.</summary>
+    public const string CustomerApp = "customer-management";
+
+    /// <summary>The longest range of the forecast, from the first day to the last.</summary>
+    public const int MaxCashflowDays = 731;
+    public const int MaxCashflowItems = 2000;
+    private const int DefaultRecords = 20;
+
+    public static void Map(IEndpointRouteBuilder app)
+    {
+        app.MapGet(ProjectsPath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, string? ids, CancellationToken ct) =>
+            SuiteApi.RunAsync(http, refusal: null, async caller => SuiteIds.TryGetList(ids, out var projects)
+                ? Results.Json(await ProjectsAsync(dbFactory, caller, projects, ct))
+                : SuiteApi.Invalid(caller, $"ids must be 1 to {SuiteIds.MaxIds} ids separated by commas."))).AllowAnonymous();
+
+        app.MapGet(CustomerPath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, ClockService clocks, SuiteSettings suite, string? customer, string? businessId, string? limit, CancellationToken ct) =>
+            SuiteApi.RunAsync(http, refusal: null, async caller =>
+            {
+                var most = DefaultRecords;
+                if (!SuiteIds.IsId(customer) || businessId is { Length: > 50 })
+                {
+                    return SuiteApi.Invalid(caller, "customer must be an id of Customer Management, and businessId at most 50 characters.");
+                }
+                if (!string.IsNullOrEmpty(limit) && !(int.TryParse(limit, NumberStyles.None, CultureInfo.InvariantCulture, out most) && most is >= 1 and <= SuiteIds.MaxIds))
+                {
+                    return SuiteApi.Invalid(caller, $"limit must be from 1 to {SuiteIds.MaxIds}.");
+                }
+                return Results.Json(await CustomerAsync(dbFactory, caller, suite, await clocks.TodayAsync(ct), customer!, businessId, most, ct));
+            })).AllowAnonymous();
+
+        app.MapGet(CashflowPath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, ClockService clocks, SuiteSettings suite, string? from, string? to, CancellationToken ct) =>
+            SuiteApi.RunAsync(http, refusal: null, async caller =>
+                SuiteApi.TryGetDay(from, out var first) && SuiteApi.TryGetDay(to, out var last) && last >= first && last.DayNumber - first.DayNumber <= MaxCashflowDays
+                    ? Results.Json(await CashflowAsync(dbFactory, caller, suite, await clocks.TodayAsync(ct), first, last, ct))
+                    : SuiteErrors.Problem(StatusCodes.Status400BadRequest, "invalid_range", caller.T("error.api_validation"),
+                        $"from and to must be dates in the form YYYY-MM-DD, in this order and at most {MaxCashflowDays} days apart."))).AllowAnonymous();
+    }
+
+    private static async Task<ProjectInvoicesResponse> ProjectsAsync(IDbContextFactory<InvoicingDbContext> dbFactory, SuiteCaller caller, List<string> projects, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        // Example data is never of a real project.
+        var invoices = await db.Invoices.AsNoTracking().Where(i => i.Project.App == SuiteProjects.App && projects.Contains(i.Project.Id!) && !i.IsDemo).ToListAsync(ct);
+        return new(1, SuiteSettings.App, SuiteApps.Name(SuiteSettings.App, caller.Language), Invoice.Euro,
+        [
+            .. projects.Select(id =>
+            {
+                var own = invoices.Where(i => i.Project.Id == id).ToList();
+                var issued = own.Where(i => !i.IsDraft).ToList();
+                return new ProjectInvoices(id, issued.Count(i => i.Kind == InvoiceKind.Invoice), Amount(issued.Sum(i => i.NetTotal)), Amount(issued.Sum(i => Math.Max(0m, i.OpenAmount))), own.Count - issued.Count);
+            }),
+        ]);
+    }
+
+    private static async Task<CustomerRecordsResponse> CustomerAsync(IDbContextFactory<InvoicingDbContext> dbFactory, SuiteCaller caller, SuiteSettings suite, DateOnly today, string customer,
+        string? businessId, int limit, CancellationToken ct)
+    {
+        var key = Buyer.Key(businessId);
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        // The customer that was chosen for the invoice may have been linked to Customer Management later.
+        var query = db.Invoices.AsNoTracking().Where(i => (i.BuyerSource.App == CustomerApp && i.BuyerSource.Id == customer)
+            || (i.Customer != null && i.Customer.Source.App == CustomerApp && i.Customer.Source.Id == customer) || (key != null && i.Buyer.BusinessKey == key));
+        var total = await query.CountAsync(ct);
+        // A draft has no date of its own yet, and is newer than what has been issued.
+        var invoices = await query.OrderBy(i => i.Status).ThenByDescending(i => i.IssueDate).ThenByDescending(i => i.Id).Take(limit).ToListAsync(ct);
+        return new(1, SuiteSettings.App, SuiteApps.Name(SuiteSettings.App, caller.Language), total,
+        [
+            .. invoices.Select(i =>
+            {
+                var status = InvoiceDrafts.StatusOf(i, today);
+                return new CustomerRecord(SuiteIds.Invoice(i.Id), "invoice", SuiteReader.Limit(InvoiceDrafts.Title(i), 200), status, caller.T("state." + status), SuiteApi.Day(i.IssueDate ?? DateOnly.FromDateTime(i.CreatedUtc)),
+                    InvoiceDrafts.Page(suite, i.Id));
+            }),
+        ]);
+    }
+
+    /// <summary>
+    /// What is still to be received, on the due date or today when it has passed. The covers tell which promises of other
+    /// apps are on issued invoices, whatever the range is and also when the invoice has been paid.
+    /// </summary>
+    private static async Task<CashflowResponse> CashflowAsync(IDbContextFactory<InvoicingDbContext> dbFactory, SuiteCaller caller, SuiteSettings suite, DateOnly today, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var unpaid = await InvoiceService.Unpaid(db.Invoices.AsNoTracking()).ToListAsync(ct);
+        var numbers = unpaid.Where(i => i.CreditedTotal != 0m).Select(i => i.Id).ToList();
+        var creditedVat = (await db.Invoices.AsNoTracking().Where(i => i.CreditsId != null && numbers.Contains(i.CreditsId.Value) && i.Status == InvoiceStatus.Issued).ToListAsync(ct))
+            .GroupBy(i => i.CreditsId!.Value).ToDictionary(g => g.Key, g => -g.Sum(n => n.VatTotal));
+        var items = unpaid.Select(i => (Date: i.DueDate!.Value < today ? today : i.DueDate.Value, Invoice: i)).Where(i => i.Date >= from && i.Date <= to && i.Invoice.OpenAmount > 0m)
+            .OrderBy(i => Math.Abs(i.Date.DayNumber - today.DayNumber)).ThenBy(i => i.Invoice.Id).Take(MaxCashflowItems).OrderBy(i => i.Date).ThenBy(i => i.Invoice.Id)
+            .Select(i => new CashflowItem(SuiteIds.Invoice(i.Invoice.Id), SuiteIds.Invoice(i.Invoice.Id), "in", SuiteApi.Day(i.Date), Amount(i.Invoice.OpenAmount),
+                Amount(OpenVat(i.Invoice, creditedVat.GetValueOrDefault(i.Invoice.Id))), SuiteReader.Limit(InvoiceDrafts.Title(i.Invoice), 160), SuiteReader.Limit(i.Invoice.Buyer.Name, 160),
+                InvoiceDrafts.StatusOf(i.Invoice, today), null, InvoiceDrafts.Page(suite, i.Invoice.Id))).ToList();
+
+        var covering = await db.Invoices.AsNoTracking().Include(i => i.Rows)
+            .Where(i => i.Status == InvoiceStatus.Issued && i.Kind == InvoiceKind.Invoice && !i.IsDemo && i.Source.App != null && i.Source.Id != null && i.Settlement != Settlement.Credited)
+            .OrderByDescending(i => i.Sequence).Take(MaxCashflowItems).ToListAsync(ct);
+        var ids = covering.Select(i => i.Id).ToList();
+        var credited = InvoiceService.CreditedRows(await db.Invoices.AsNoTracking().Include(i => i.Rows).Where(i => i.CreditsId != null && ids.Contains(i.CreditsId.Value)).ToListAsync(ct));
+        var covers = covering.OrderBy(i => i.Id).Select(i => (Invoice: i, Amount: Covered(i, credited))).Where(c => c.Amount > 0m)
+            .Select(c => new CashflowCover(SuiteIds.Invoice(c.Invoice.Id), c.Invoice.Source.App!, c.Invoice.Source.Id!, Amount(c.Amount), SuiteApi.Day(c.Invoice.DueDate!.Value),
+                SuiteReader.Limit($"{c.Invoice.Number} {c.Invoice.Buyer.Name}", 160), InvoiceDrafts.Page(suite, c.Invoice.Id))).ToList();
+        return new(1, SuiteSettings.App, SuiteApps.Name(SuiteSettings.App, caller.Language), Invoice.Euro, items, covers);
+    }
+
+    /// <summary>The VAT in the open amount, in the proportion that it has in what is left after credits.</summary>
+    private static decimal OpenVat(Invoice invoice, decimal creditedVat)
+    {
+        var left = invoice.GrossTotal - invoice.CreditedTotal;
+        return left > 0m ? Money.Round(invoice.OpenAmount * (invoice.VatTotal - creditedVat) / left) : 0m;
+    }
+
+    /// <summary>
+    /// The total, with VAT, of the rows that came from the other app, less their credits. Rows that were added here are not
+    /// what the other app promised.
+    /// </summary>
+    internal static decimal Covered(Invoice invoice, IReadOnlyDictionary<int, decimal> credited) =>
+        invoice.Rows.TrueForAll(r => r.SourceRowId is not null) ? invoice.GrossTotal - invoice.CreditedTotal
+            : InvoiceMath.Group(invoice.Rows.Where(r => r.SourceRowId is not null).Select(r => (r.VatKind, r.VatRate, r.Amount - credited.GetValueOrDefault(r.Id))), invoice.PricesIncludeVat).Sum(v => v.Gross);
+
+    private static string Amount(decimal amount) => amount.ToString("0.00", CultureInfo.InvariantCulture);
+}

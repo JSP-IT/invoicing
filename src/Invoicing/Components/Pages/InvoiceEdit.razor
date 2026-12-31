@@ -1,0 +1,369 @@
+@page "/invoices/new"
+@page "/invoices/{Id:int}/edit"
+@attribute [Authorize(Roles = "Editor,Admin")]
+@inherits WorkPage
+@inject InvoiceService Invoices
+@inject CustomerService Customers
+@inject AdminService Admin
+@inject ClockService Clocks
+@inject SuiteDirectory Directory
+@inject SuiteProjects Projects
+@inject SuiteCatalog Catalog
+@inject SuiteTime Time
+@inject NavigationManager Navigation
+
+<PageTitle>@Heading – @T["app.name"]</PageTitle>
+<div class="page-head"><h1>@Heading</h1></div>
+@if (form is null)
+{
+    @if (Message is not null)
+    {
+        <div class="alert alert-error" role="alert">@Message</div>
+    }
+    return;
+}
+
+<Ready>
+<form class="stack" id="invoice-form" @onsubmit="SaveAsync">
+    <section class="card card-body stack" aria-labelledby="e-customer-title">
+        <h2 id="e-customer-title">@T["invoice.customer"]</h2>
+        <div class="field">
+            <label for="e-customer">@T["edit.from_register"]</label>
+            <select id="e-customer" class="input" value="@(form.CustomerId ?? 0)" @onchange="ChooseCustomer">
+                <option value="0">@T["edit.not_in_register"]</option>
+                @foreach (var customer in customers.Where(c => c.IsActive || c.Id == form.CustomerId))
+                {
+                    <option value="@customer.Id">@customer.Name@(customer.BusinessId is null ? "" : $" ({customer.BusinessId})")@(customer.IsDemo ? $" – {T["demo.badge"]}" : "")</option>
+                }
+            </select>
+        </div>
+        @if (Directory.Enabled)
+        {
+            <CustomerSearch Label="@T["directory.find"]" OnPick="TakeCustomer" />
+        }
+        <div class="form-grid">
+            <div class="field"><label for="e-name">@T["customer.name"]</label><input id="e-name" class="input" maxlength="200" @bind="form.Buyer.Name" /></div>
+            <div class="field"><label for="e-business">@T["customer.business_id"]</label><input id="e-business" class="input" maxlength="50" @bind="form.Buyer.BusinessId" /></div>
+            <div class="field"><label for="e-vatid">@T["customer.vat_id"]</label><input id="e-vatid" class="input" maxlength="20" @bind="form.Buyer.VatId" /></div>
+            <div class="field"><label for="e-number">@T["customer.number"]</label><input id="e-number" class="input" maxlength="40" @bind="form.Buyer.CustomerNumber" /></div>
+            <div class="field"><label for="e-address">@T["customer.address"]</label><textarea id="e-address" class="input" maxlength="500" rows="3" @bind="form.Buyer.Address"></textarea></div>
+            <div class="field"><label for="e-billing">@T["customer.billing_address"]</label><textarea id="e-billing" class="input" maxlength="500" rows="3" @bind="form.Buyer.BillingAddress"></textarea><span class="hint">@T["customer.billing_hint"]</span></div>
+            <div class="field"><label for="e-contact">@T["customer.contact"]</label><input id="e-contact" class="input" maxlength="150" @bind="form.Buyer.ContactPerson" /></div>
+            <div class="field"><label for="e-email">@T["customer.email"]</label><input id="e-email" class="input" maxlength="255" @bind="form.Buyer.Email" /></div>
+            <div class="field"><label for="e-phone">@T["customer.phone"]</label><input id="e-phone" class="input" maxlength="50" @bind="form.Buyer.Phone" /></div>
+        </div>
+        @if (form.CustomerId is null)
+        {
+            <label class="check"><input id="e-register" type="checkbox" @bind="register" /> <span>@T["edit.register"]</span></label>
+        }
+    </section>
+
+    <section class="card card-body stack" aria-labelledby="e-basic-title">
+        <h2 id="e-basic-title">@T["invoice.details"]</h2>
+        <div class="form-grid">
+            <div class="field wide"><label for="e-title">@T["invoice.title"]</label><input id="e-title" class="input" maxlength="200" @bind="form.Title" /><span class="hint">@T["edit.title_hint"]</span></div>
+            <div class="field"><label for="e-reference">@T["invoice.reference"]</label><input id="e-reference" class="input" maxlength="100" @bind="form.Reference" /><span class="hint">@T["edit.reference_hint"]</span></div>
+            <div class="field"><label for="e-term">@T["edit.term"]</label><input id="e-term" type="number" min="0" max="365" class="input" @bind="form.PaymentTermDays" /></div>
+            <div class="field"><label for="e-start">@T["edit.delivery_start"]</label><input id="e-start" type="date" class="input" @bind="form.DeliveryStart" /><span class="hint">@T["edit.delivery_start_hint"]</span></div>
+            <div class="field"><label for="e-delivery">@T["edit.delivery"]</label><input id="e-delivery" type="date" class="input" @bind="form.DeliveryDate" /><span class="hint">@T["edit.delivery_hint"]</span></div>
+            <div class="field">
+                <label for="e-language">@T["invoice.language"]</label>
+                <select id="e-language" class="input" @bind="form.Language">
+                    @foreach (var language in Text.Languages)
+                    {
+                        <option value="@language">@T["language." + language]</option>
+                    }
+                </select>
+            </div>
+        </div>
+        @if (form.Project.IsSet)
+        {
+            <p>@T["invoice.project"]: <SourceLink App="@form.Project.App" Title="@form.Project.Title" Url="@form.Project.Url" />
+                <button type="button" class="btn btn-ghost btn-sm" @onclick="() => form.Project = new()">@T["edit.project_remove"]</button></p>
+        }
+        else if (Projects.Enabled)
+        {
+            <ProjectSearch Label="@T["projects.find", SuiteApps.Name(SuiteProjects.App, Text.CurrentLanguage)]" OnPick="TakeProject" />
+        }
+        <div class="field"><label for="e-notes">@T["invoice.notes"]</label><textarea id="e-notes" class="input" maxlength="@Invoice.NotesMaxLength" rows="2" @bind="form.Notes"></textarea><span class="hint">@T["edit.notes_hint"]</span></div>
+    </section>
+
+    <section class="card card-body stack" aria-labelledby="e-rows-title">
+        <div class="row-between">
+            <h2 id="e-rows-title">@T["invoice.rows"]</h2>
+            @if (registered)
+            {
+                <label class="check"><input id="e-gross" type="checkbox" @bind="form.PricesIncludeVat" /> <span>@T["edit.prices_include"]</span></label>
+            }
+        </div>
+        @foreach (var (index, row) in form.Rows.Index())
+        {
+            var n = index;
+            <fieldset class="invoice-row" @key="row">
+                <legend>@T["edit.row", index + 1]</legend>
+                <div class="row-fields">
+                    <div class="field r-name"><label for="r-name-@n">@T["row.name"]</label><input id="r-name-@n" class="input" maxlength="@InvoiceRow.NameMaxLength" @bind="row.Name" /></div>
+                    <div class="field"><label for="r-quantity-@n">@T["row.quantity"]</label><input id="r-quantity-@n" class="input num" inputmode="decimal" maxlength="20" readonly="@(row.Hours.Count > 0)" @bind="row.Quantity" /></div>
+                    <div class="field"><label for="r-unit-@n">@T["row.unit"]</label><input id="r-unit-@n" class="input" maxlength="@InvoiceRow.UnitMaxLength" @bind="row.Unit" /></div>
+                    <div class="field"><label for="r-price-@n">@T[form.PricesIncludeVat ? "row.price_gross" : "row.price_net"]</label><input id="r-price-@n" class="input num" inputmode="decimal" maxlength="20" @bind="row.UnitPrice" /></div>
+                    <div class="field"><label for="r-discount-@n">@T["row.discount"]</label><input id="r-discount-@n" class="input num" inputmode="decimal" maxlength="10" @bind="row.Discount" /></div>
+                    <div class="field">
+                        <label for="r-vat-@n">@T["row.vat"]</label>
+                        <select id="r-vat-@n" class="input" value="@VatValue(row)" @onchange="e => ChooseVat(row, (string?)e.Value)">
+                            @if (registered || row.VatKind != VatKind.Exempt)
+                            {
+                                @if (row is { VatKind: VatKind.Rate, VatRate: null })
+                                {
+                                    <option value="">@T["vat.missing"]</option>
+                                }
+                                @foreach (var rate in Rates(row))
+                                {
+                                    <option value="@Plain(rate)">@Formats.Percent(rate)</option>
+                                }
+                                <option value="@nameof(VatKind.ReverseCharge)">@T["vat.reversecharge"]</option>
+                                <option value="@nameof(VatKind.EuSupply)">@T["vat.eusupply"]</option>
+                            }
+                            <option value="@nameof(VatKind.Exempt)">@T["vat.exempt"]</option>
+                        </select>
+                    </div>
+                    <div class="field r-text"><label for="r-text-@n">@T["row.description"]</label><textarea id="r-text-@n" class="input" rows="1" maxlength="@InvoiceRow.DescriptionMaxLength" @bind="row.Description"></textarea></div>
+                </div>
+                <div class="row-between">
+                    <span class="small muted">
+                        @if (row.Read() is { } numbers)
+                        {
+                            @T["edit.row_amount", Formats.Money(InvoiceMath.RowAmount(numbers))]
+                        }
+                        @if (row.Hours.Count > 0)
+                        {
+                            <span> · @T["row.hours", row.Hours.Count, SuiteApps.Name(row.Hours[0].App, Text.CurrentLanguage)]</span>
+                        }
+                        @if (row.FromSource)
+                        {
+                            <span> · @T["edit.from_source"]</span>
+                        }
+                    </span>
+                    <span class="row">
+                        <button type="button" class="btn btn-ghost btn-sm" disabled="@(n == 0)" aria-label="@T["edit.up_row", n + 1]" @onclick="() => Move(n, -1)">↑</button>
+                        <button type="button" class="btn btn-ghost btn-sm" disabled="@(n == form.Rows.Count - 1)" aria-label="@T["edit.down_row", n + 1]" @onclick="() => Move(n, 1)">↓</button>
+                        <button type="button" class="btn btn-ghost btn-sm" aria-label="@T["edit.remove_row", n + 1]" @onclick="() => form.Rows.RemoveAt(n)">@T["edit.remove"]</button>
+                    </span>
+                </div>
+            </fieldset>
+        }
+        <div class="form-actions">
+            <button type="button" class="btn btn-secondary" id="add-row" @onclick="AddRow">@T["edit.add_row"]</button>
+            @if (Catalog.Enabled)
+            {
+                <button type="button" class="btn btn-secondary" id="add-catalog" aria-expanded="@(tool == Tool.Catalog ? "true" : "false")" @onclick="() => Open(Tool.Catalog)">@T["edit.add_catalog"]</button>
+            }
+            @if (Time.Enabled)
+            {
+                <button type="button" class="btn btn-secondary" id="add-hours" aria-expanded="@(tool == Tool.Hours ? "true" : "false")" @onclick="() => Open(Tool.Hours)">@T["edit.add_hours"]</button>
+            }
+        </div>
+        @if (tool == Tool.Catalog)
+        {
+            <CatalogSearch PricesIncludeVat="form.PricesIncludeVat" VatRegistered="registered" OnPick="AddFound" />
+        }
+        else if (tool == Tool.Hours)
+        {
+            <HoursPicker Project="form.Project" Chosen="TakenHere" OnPick="AddHours" />
+        }
+        @if (registered && form.Rows.Exists(r => r.VatKind == VatKind.Exempt))
+        {
+            <div class="field"><label for="e-exempt">@T["edit.exempt_note"]</label><input id="e-exempt" class="input" maxlength="300" @bind="form.ExemptNote" /><span class="hint">@T["edit.exempt_hint"]</span></div>
+        }
+        @if (form.Rows.ConvertAll(r => r.Read()) is { Count: > 0 } inputs && inputs.TrueForAll(r => r is not null))
+        {
+            <TotalsTable Totals="InvoiceMath.Calculate([.. inputs.Select(r => r!)], form.PricesIncludeVat).Vat" />
+        }
+    </section>
+
+    <div class="sticky-actions stack-sm">
+        @if (Message is not null)
+        {
+            <div class="alert alert-error" role="alert">@Message</div>
+        }
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="save">@T["edit.save"]</button>
+            <a class="btn btn-ghost" href="@(Id is { } id ? $"/invoices/{id}" : "/")">@T["app.cancel"]</a>
+        </div>
+    </div>
+</form>
+</Ready>
+
+@code {
+    private enum Tool
+    {
+        None,
+        Catalog,
+        Hours,
+    }
+
+    private InvoiceForm? form;
+    private List<Customer> customers = [];
+    private List<VatRate> rates = [];
+    private DateOnly today;
+    private bool registered;
+    private bool register;
+    private int version;
+    private Tool tool;
+
+    [Parameter]
+    public int? Id { get; set; }
+
+    [SupplyParameterFromQuery(Name = "customer")]
+    public int? CustomerId { get; set; }
+
+    private string Heading => T[Id is null ? "edit.new" : "edit.title"];
+
+    private HashSet<string> TakenHere => [.. form!.Rows.SelectMany(r => r.Hours).Where(h => h.App == SuiteTime.App).Select(h => h.EntryId)];
+
+    protected override Task OnInitializedAsync() => TryAsync(async actor =>
+    {
+        customers = await Customers.ListAsync(actor, activeOnly: false);
+        rates = await Admin.VatRatesAsync();
+        today = await Clocks.TodayAsync();
+        registered = (await Admin.SettingsAsync()).Seller.VatRegistered;
+        if (Id is not { } id)
+        {
+            var empty = await Invoices.NewFormAsync(Text.CurrentLanguage);
+            empty.Rows = [NewRow(empty)];
+            if (customers.Find(c => c.Id == CustomerId) is { } customer)
+            {
+                empty.Take(customer);
+            }
+            form = empty;
+            return;
+        }
+        var invoice = (await Invoices.GetAsync(actor, id)).Invoice;
+        if (!invoice.IsDraft)
+        {
+            throw new WorkException("invoice_locked");
+        }
+        (form, version) = (InvoiceForm.Of(invoice), invoice.Version);
+    });
+
+    /// <summary>A new row has the highest rate in force, which is the general one.</summary>
+    private RowForm NewRow(InvoiceForm of) => registered
+        ? new() { VatRate = rates.Where(r => r.IsValidOn(of.DeliveryDate ?? today)).Select(r => (decimal?)r.Rate).Max() }
+        : new() { VatKind = VatKind.Exempt };
+
+    private void AddRow() => form!.Rows.Add(NewRow(form));
+
+    /// <summary>An untouched first row gives way to rows that are found.</summary>
+    private void DropEmpty() => form!.Rows.RemoveAll(r => r.Id is null && r.Name.Length == 0 && r.UnitPrice == "0" && string.IsNullOrEmpty(r.Description));
+
+    private void AddFound(RowForm row)
+    {
+        DropEmpty();
+        form!.Rows.Add(row);
+    }
+
+    private void AddHours((List<RowForm> Rows, decimal Rate) hours)
+    {
+        DropEmpty();
+        foreach (var row in hours.Rows)
+        {
+            var like = NewRow(form!);
+            (row.VatKind, row.VatRate) = (like.VatKind, like.VatRate);
+            if (form!.PricesIncludeVat && row.VatRate is { } rate)
+            {
+                // The hourly rate is without VAT.
+                row.UnitPrice = RowForm.Text(InvoiceMath.WithVat(hours.Rate, rate));
+            }
+            form.Rows.Add(row);
+        }
+        tool = Tool.None;
+    }
+
+    private void Open(Tool wanted) => tool = tool == wanted ? Tool.None : wanted;
+
+    private void Move(int index, int by)
+    {
+        var row = form!.Rows[index];
+        form.Rows.RemoveAt(index);
+        form.Rows.Insert(index + by, row);
+    }
+
+    private void ChooseCustomer(ChangeEventArgs e)
+    {
+        if (int.TryParse((string?)e.Value, out var id) && customers.Find(c => c.Id == id) is { } customer)
+        {
+            form!.Take(customer);
+        }
+        else
+        {
+            form!.CustomerId = null;
+        }
+        register = false;
+    }
+
+    private void TakeCustomer(DirectoryCustomer found)
+    {
+        if (customers.Find(c => !c.IsDemo && c.Source.App == found.App && c.Source.Id == found.Id) is { } known)
+        {
+            form!.Take(known);
+            return;
+        }
+        var customer = new Customer { Name = found.Name };
+        CustomerService.Take(customer, found);
+        form!.Take(customer);
+        (form.CustomerId, register) = (null, true);
+    }
+
+    private void TakeProject(SuiteProject project)
+    {
+        form!.Project = new() { App = SuiteProjects.App, Id = project.Id, Title = project.Title.Length <= 200 ? project.Title : project.Title[..200], Url = project.Url };
+        if (form.Title.Length == 0)
+        {
+            form.Title = project.Name;
+        }
+    }
+
+    private IEnumerable<decimal> Rates(RowForm row) =>
+        rates.Where(r => r.IsValidOn(form!.DeliveryDate ?? today)).Select(r => r.Rate).Concat(row.VatRate is { } own ? [own] : []).Distinct().OrderDescending();
+
+    private static string Plain(decimal rate) => rate.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string VatValue(RowForm row) => row.VatKind == VatKind.Rate ? row.VatRate is { } rate ? Plain(rate) : "" : row.VatKind.ToString();
+
+    private static void ChooseVat(RowForm row, string? value)
+    {
+        var known = Enum.TryParse<VatKind>(value, out var kind) && !char.IsAsciiDigit(value![0]);
+        row.VatKind = known ? kind : VatKind.Rate;
+        row.VatRate = !known && decimal.TryParse(value, System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var rate) ? rate : null;
+    }
+
+    private async Task SaveAsync()
+    {
+        var saved = 0;
+        if (await TryAsync(async actor =>
+        {
+            if (register && form!.CustomerId is null)
+            {
+                var buyer = form.Buyer;
+                form.CustomerId = await Customers.SaveAsync(actor, new()
+                {
+                    Name = buyer.Name,
+                    CustomerNumber = buyer.CustomerNumber,
+                    BusinessId = buyer.BusinessId,
+                    VatId = buyer.VatId,
+                    ContactPerson = buyer.ContactPerson,
+                    Email = buyer.Email,
+                    Phone = buyer.Phone,
+                    Address = buyer.Address,
+                    BillingAddress = buyer.BillingAddress,
+                    Source = form.BuyerSource,
+                });
+                register = false;
+                customers = await Customers.ListAsync(actor, activeOnly: false);
+            }
+            saved = await Invoices.SaveDraftAsync(actor, Id, version, form!);
+        }))
+        {
+            Navigation.NavigateTo($"/invoices/{saved}");
+        }
+    }
+}

@@ -1,0 +1,23 @@
+@* The state of an invoice, always as a word and not by its colour alone. *@
+<span class="badge @Class">@T["state." + InvoiceDrafts.StatusOf(Invoice, Today)]</span>
+@if (Invoice.IsDemo)
+{
+    <span class="badge">@T["demo.badge"]</span>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public Invoice Invoice { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public DateOnly Today { get; set; }
+
+    private string Class => Invoice.State(Today) switch
+    {
+        InvoiceState.Overdue => "badge-busy",
+        InvoiceState.Paid => "badge-ok",
+        InvoiceState.PartiallyPaid or InvoiceState.Draft => "badge-warn",
+        InvoiceState.Issued => "badge-brand",
+        _ => "",
+    };
+}

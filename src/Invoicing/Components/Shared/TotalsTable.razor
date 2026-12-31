@@ -1,0 +1,28 @@
+@* The amounts by VAT rate and the total. *@
+<div class="totals">
+    <table class="table table-compact">
+        <thead><tr><th scope="col">@T["row.vat"]</th><th scope="col" class="num">@T["totals.net"]</th><th scope="col" class="num">@T["totals.vat"]</th><th scope="col" class="num">@T["totals.gross"]</th></tr></thead>
+        <tbody>
+            @foreach (var total in Totals)
+            {
+                <tr>
+                    <td>@(total.Kind == VatKind.Rate ? total.Rate is { } rate ? Formats.Percent(rate) : T["vat.missing"] : T["vat." + total.Kind.ToString().ToLowerInvariant()])</td>
+                    <td class="num">@Formats.Money(total.Net)</td>
+                    <td class="num">@Formats.Money(total.Vat)</td>
+                    <td class="num">@Formats.Money(total.Gross)</td>
+                </tr>
+            }
+            <tr class="total-row">
+                <th scope="row">@T["totals.total"]</th>
+                <td class="num">@Formats.Money(Totals.Sum(t => t.Net))</td>
+                <td class="num">@Formats.Money(Totals.Sum(t => t.Vat))</td>
+                <td class="num">@Formats.Money(Totals.Sum(t => t.Gross))</td>
+            </tr>
+        </tbody>
+    </table>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<VatTotal> Totals { get; set; } = [];
+}

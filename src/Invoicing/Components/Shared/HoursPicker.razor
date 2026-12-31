@@ -1,0 +1,186 @@
+@inherits WorkPage
+@inject SuiteTime Time
+@inject SuiteProjects Projects
+@inject InvoiceService Invoices
+@inject ClockService Clocks
+
+@* Approved billable hours of Timesheet as rows. Hours that are on an invoice already cannot be chosen. *@
+<section class="card card-body stack" aria-labelledby="h-title">
+    <h2 id="h-title">@T["hours.title", SuiteApps.Name(SuiteTime.App, Text.CurrentLanguage)]</h2>
+    @if (Message is not null)
+    {
+        <div class="alert alert-error" role="alert">@Message</div>
+    }
+    <div class="form-grid">
+        <div class="field"><label for="h-from">@T["reports.from"]</label><input id="h-from" type="date" class="input" @bind="from" /></div>
+        <div class="field"><label for="h-to">@T["reports.to"]</label><input id="h-to" type="date" class="input" @bind="to" /></div>
+        <div class="field align-end"><button id="h-search" type="button" class="btn btn-secondary" @onclick="FindAsync">@T["hours.search"]</button></div>
+    </div>
+    @if (Project.IsSet)
+    {
+        <p class="hint">@T["hours.of_project", Project.Title]</p>
+    }
+    <div role="status">
+        @if (found?.Problem is { } problem)
+        {
+            <p class="hint">@T[problem]</p>
+        }
+        else if (found is { Entries.Count: 0 })
+        {
+            <p class="hint">@T["hours.none"]</p>
+        }
+        else if (found is { More: true })
+        {
+            <p class="hint">@T["hours.more"]</p>
+        }
+    </div>
+    @if (found is { Entries.Count: > 0 })
+    {
+        <div class="table-wrap">
+            <table class="table table-compact" id="h-found">
+                <thead>
+                    <tr>
+                        <th scope="col"><input type="checkbox" aria-label="@T["hours.choose_all"]" checked="@(chosen.Count > 0 && chosen.Count == Free.Count())" @onchange="ChooseAll" /></th>
+                        <th scope="col">@T["invoice.date"]</th>
+                        <th scope="col">@T["hours.person"]</th>
+                        <th scope="col">@T["row.description"]</th>
+                        <th scope="col">@T["invoice.project"]</th>
+                        <th scope="col" class="num">@T["hours.length"]</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var entry in found.Entries)
+                    {
+                        <tr>
+                            <td>
+                                @if (!taken.ContainsKey(entry.Id) && !Chosen.Contains(entry.Id))
+                                {
+                                    <input type="checkbox" aria-label="@T["hours.choose", Formats.Date(entry.Date), entry.Description]" checked="@chosen.Contains(entry.Id)" @onchange="e => Choose(entry.Id, e.Value is true)" />
+                                }
+                            </td>
+                            <td class="nowrap">@Formats.Date(entry.Date)</td>
+                            <td>@entry.Person</td>
+                            <td>
+                                @entry.Description
+                                @if (taken.TryGetValue(entry.Id, out var invoice))
+                                {
+                                    <div class="small">@T["hours.taken"] <a href="/invoices/@invoice.Id">@(invoice.Number ?? T["list.draft"])</a></div>
+                                }
+                                else if (Chosen.Contains(entry.Id))
+                                {
+                                    <div class="small muted">@T["hours.here"]</div>
+                                }
+                            </td>
+                            <td>@entry.Project?.Name</td>
+                            <td class="num">@Formats.Number(Length(entry.Minutes), Text.CurrentLanguage) h</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="form-grid">
+            <div class="field">
+                <label for="h-rate">@T["hours.rate"]</label>
+                <input id="h-rate" class="input" inputmode="decimal" maxlength="20" @bind="rate" />
+                <span class="hint">@T[fromProject ? "hours.rate_project" : "hours.rate_hint"]</span>
+            </div>
+            <fieldset class="stack-sm">
+                <legend>@T["hours.rows"]</legend>
+                <label class="check"><input type="radio" name="h-rows" checked="@(!combined)" @onchange="() => combined = false" /> <span>@T["hours.rows_each"]</span></label>
+                <label class="check"><input type="radio" name="h-rows" id="h-combined" checked="@combined" @onchange="() => combined = true" /> <span>@T["hours.rows_one"]</span></label>
+                <label class="check"><input type="checkbox" id="h-names" @bind="names" disabled="@combined" /> <span>@T["hours.names"]</span></label>
+            </fieldset>
+        </div>
+        <div class="form-actions">
+            <button type="button" class="btn btn-primary" id="h-add" disabled="@(chosen.Count == 0)" @onclick="AddAsync">@T["hours.add", chosen.Count, Formats.Number(Length(found.Entries.Where(e => chosen.Contains(e.Id)).Sum(e => e.Minutes)), Text.CurrentLanguage)]</button>
+        </div>
+    }
+</section>
+
+@code {
+    private readonly HashSet<string> chosen = new(StringComparer.Ordinal);
+    private Dictionary<string, Invoice> taken = [];
+    private TimeResult? found;
+    private DateOnly? from;
+    private DateOnly? to;
+    private string? rate;
+    private bool fromProject;
+    private bool combined;
+    private bool names;
+
+    [Parameter]
+    public RecordRef Project { get; set; } = new();
+
+    /// <summary>The entries that are on the rows of this draft already.</summary>
+    [Parameter]
+    public IReadOnlySet<string> Chosen { get; set; } = new HashSet<string>();
+
+    [Parameter]
+    public EventCallback<(List<RowForm> Rows, decimal Rate)> OnPick { get; set; }
+
+    private IEnumerable<TimeEntry> Free => found?.Entries.Where(e => !taken.ContainsKey(e.Id) && !Chosen.Contains(e.Id)) ?? [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The month before is what is usually invoiced.
+        var today = await Clocks.TodayAsync();
+        var month = new DateOnly(today.Year, today.Month, 1);
+        (from, to) = (month.AddMonths(-1), today);
+    }
+
+    private Task FindAsync() => TryAsync(async actor =>
+    {
+        if (from is not { } first || to is not { } last || last < first || last.DayNumber - first.DayNumber >= SuiteTime.MaxDays)
+        {
+            throw new WorkException("hours_range");
+        }
+        chosen.Clear();
+        var user = (await AuthState).User;
+        found = await Time.SearchAsync(user, first, last, Project.App == SuiteProjects.App ? Project : null, Text.CurrentLanguage);
+        taken = await Invoices.ClaimedAsync(actor, SuiteTime.App, [.. found.Entries.Select(e => e.Id)]);
+        if (string.IsNullOrWhiteSpace(rate) && Project is { App: SuiteProjects.App, Id: { } id } && await Projects.FindAsync(user, id, Text.CurrentLanguage) is { HourlyRate: { } hourly, Currency: Invoice.Euro })
+        {
+            (rate, fromProject) = (RowForm.Text(hourly), true);
+        }
+    });
+
+    private void Choose(string id, bool on) => _ = on ? chosen.Add(id) : chosen.Remove(id);
+
+    private void ChooseAll(ChangeEventArgs e)
+    {
+        chosen.Clear();
+        if (e.Value is true)
+        {
+            chosen.UnionWith(Free.Select(f => f.Id));
+        }
+    }
+
+    private Task AddAsync() => TryAsync(async _ =>
+    {
+        if (!Input.TryNumber(rate, 4, out var price) || price < 0m)
+        {
+            throw new WorkException("hours_rate");
+        }
+        var entries = found!.Entries.Where(e => chosen.Contains(e.Id)).OrderBy(e => e.Date).ToList();
+        HourClaim Claim(TimeEntry entry) => new() { App = SuiteTime.App, EntryId = entry.Id, EntryVersion = entry.Version, Date = entry.Date, Minutes = entry.Minutes };
+        RowForm Row(string name, string? description, IReadOnlyCollection<TimeEntry> of) => new()
+        {
+            Name = Cut(name, InvoiceRow.NameMaxLength),
+            Description = description is null ? null : Cut(description, InvoiceRow.DescriptionMaxLength),
+            Quantity = RowForm.Text(Length(of.Sum(e => e.Minutes))),
+            Unit = "h",
+            UnitPrice = RowForm.Text(price),
+            Hours = [.. of.Select(Claim)],
+        };
+        List<RowForm> rows = combined
+            ? [Row(Project.Title ?? entries[0].Project?.Name ?? T["hours.work"], $"{Formats.Date(entries[0].Date)} – {Formats.Date(entries[^1].Date)}", entries)]
+            : [.. entries.Select(e => Row(e.Description.Length > 0 ? e.Description.Split('\n')[0] : e.Project?.Name ?? T["hours.work"], names && e.Person.Length > 0 ? $"{Formats.Date(e.Date)}, {e.Person}" : Formats.Date(e.Date), [e]))];
+        chosen.Clear();
+        await OnPick.InvokeAsync((rows, price));
+    });
+
+    /// <summary>In hours, to four decimals.</summary>
+    private static decimal Length(int minutes) => decimal.Round(minutes / 60m, 4);
+
+    private static string Cut(string text, int max) => text.Length <= max ? text : text[..max];
+}

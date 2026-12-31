@@ -1,0 +1,62 @@
+@inject SuiteCatalog Catalog
+
+@* Finds an item in the price lists of Price List Builder. *@
+<section class="card card-body stack-sm" aria-labelledby="k-title">
+    <h2 id="k-title">@T["catalog.title", SuiteApps.Name("price-list-builder", Text.CurrentLanguage)]</h2>
+    <div class="field">
+        <label for="k-find">@T["catalog.find"]</label>
+        <div class="form-actions">
+            <input id="k-find" type="search" class="input search-input" maxlength="@SuiteCatalog.MaxQuery" @bind="query" />
+            <button id="k-search" type="button" class="btn btn-secondary" @onclick="FindAsync">@T["directory.search"]</button>
+        </div>
+    </div>
+    <div role="status">
+        @if (found?.Problem is { } problem)
+        {
+            <p class="hint">@T[problem]</p>
+        }
+        else if (found is { Items.Count: 0 })
+        {
+            <p class="hint">@T["catalog.none"]</p>
+        }
+    </div>
+    @if (found is { Items.Count: > 0 })
+    {
+        <ul class="card-list" id="k-found">
+            @foreach (var item in found.Items)
+            {
+                var row = item.Row(PricesIncludeVat, VatRegistered);
+                <li class="list-item">
+                    <span><strong>@item.Name</strong> <span class="hint">@item.List · @Formats.Number(item.Price, Text.CurrentLanguage) @item.Currency@(item.Unit.Length > 0 ? " / " + item.Unit : "") · @T[item.VatIncluded ? "catalog.vat_included" : "catalog.vat_excluded"]</span></span>
+                    @if (row is not null)
+                    {
+                        <button type="button" class="btn btn-ghost btn-sm" aria-label="@T["catalog.add_named", item.Name]" @onclick="() => OnPick.InvokeAsync(row)">@T["catalog.add"]</button>
+                    }
+                    else
+                    {
+                        <span class="hint">@T["catalog.cannot"]</span>
+                    }
+                </li>
+            }
+        </ul>
+    }
+</section>
+
+@code {
+    private string query = "";
+    private CatalogResult? found;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    [Parameter]
+    public bool PricesIncludeVat { get; set; }
+
+    [Parameter]
+    public bool VatRegistered { get; set; }
+
+    [Parameter]
+    public EventCallback<RowForm> OnPick { get; set; }
+
+    private async Task FindAsync() => found = await Catalog.SearchAsync((await AuthState).User, query, Text.CurrentLanguage);
+}

@@ -1,0 +1,360 @@
+@page "/invoices/{Id:int}"
+@inherits WorkPage
+@inject InvoiceService Invoices
+@inject ClockService Clocks
+@inject SuiteTime Time
+@inject NavigationManager Navigation
+
+<PageTitle>@Heading – @T["app.name"]</PageTitle>
+
+@if (view is null)
+{
+    @if (Message is not null)
+    {
+        <h1 class="sr-only">@T["nav.invoices"]</h1>
+        <div class="alert alert-error" role="alert">@Message</div>
+    }
+    return;
+}
+
+<div class="page-head">
+    <div>
+        <h1>@Heading</h1>
+        <p>@Invoice.Buyer.Name <StateBadge Invoice="Invoice" Today="today" /></p>
+    </div>
+    <div class="row">
+        <a class="btn btn-secondary" href="/invoices/@Id/invoice.pdf" target="_blank">@T[Invoice.IsDraft ? "invoice.preview" : "invoice.pdf"]</a>
+        @if (canEdit && Invoice.IsDraft)
+        {
+            <a class="btn btn-secondary" href="/invoices/@Id/edit">@T["app.edit"]</a>
+        }
+        @if (canEdit && CanCredit)
+        {
+            <a class="btn btn-secondary" href="/invoices/@Id/credit">@T["invoice.credit"]</a>
+        }
+    </div>
+</div>
+
+@if (Message is not null)
+{
+    <div class="alert alert-error mb-1" role="alert">@Message</div>
+}
+
+<Ready>
+<div class="layout-2">
+    <div class="stack">
+        @if (canEdit && Invoice.IsDraft)
+        {
+            <section class="card card-body stack" id="issue" aria-labelledby="issue-title">
+                <h2 id="issue-title">@T["issue.title"]</h2>
+                @if (problems.Count > 0)
+                {
+                    <p>@T["issue.needs"]</p>
+                    <ul class="plain-list" id="issue-problems">
+                        @foreach (var problem in problems)
+                        {
+                            <li>@T["error." + problem]</li>
+                        }
+                    </ul>
+                }
+                else
+                {
+                    <p>@T[Invoice.IsDemo ? "issue.demo_text" : "issue.text"]</p>
+                    @if (Hours > 0)
+                    {
+                        <p class="hint">@T["issue.hours", Hours]</p>
+                    }
+                    @if (askUnchecked)
+                    {
+                        <label class="check"><input id="issue-unchecked" type="checkbox" @bind="issueUnchecked" /> <span>@T["issue.unchecked"]</span></label>
+                    }
+                }
+                <div class="form-actions">
+                    @if (problems.Count == 0)
+                    {
+                        <button type="button" class="btn btn-primary" id="issue-button" @onclick="IssueAsync">@T["issue.button"]</button>
+                    }
+                    @if (deleting)
+                    {
+                        <span>@T["invoice.delete_sure"]</span>
+                        <button type="button" class="btn btn-danger" @onclick="DeleteAsync">@T["invoice.delete"]</button>
+                        <button type="button" class="btn btn-ghost" @onclick="() => deleting = false">@T["app.cancel"]</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-ghost" @onclick="() => deleting = true">@T["invoice.delete"]…</button>
+                    }
+                </div>
+            </section>
+        }
+
+        <section class="card" aria-labelledby="rows-title">
+            <div class="card-head"><h2 id="rows-title">@T["invoice.rows"]</h2></div>
+            <div class="table-wrap">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th scope="col">@T["row.name"]</th>
+                            <th scope="col" class="num">@T["row.quantity"]</th>
+                            <th scope="col" class="num">@T["row.price"]</th>
+                            <th scope="col" class="num">@T["row.vat"]</th>
+                            <th scope="col" class="num">@T[Invoice.PricesIncludeVat ? "row.amount_gross" : "row.amount_net"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in Invoice.Rows.OrderBy(r => r.Position))
+                        {
+                            <tr>
+                                <td>
+                                    @row.Name
+                                    @if (row.Description is not null)
+                                    {
+                                        <div class="pre small muted">@row.Description</div>
+                                    }
+                                    @if (row.Hours.Count > 0)
+                                    {
+                                        <div class="small muted">@T["row.hours", row.Hours.Count, row.Hours[0].App == SuiteTime.App ? SuiteApps.Name(SuiteTime.App, Text.CurrentLanguage) : row.Hours[0].App]@(row.Hours.Exists(h => h.ReleasedUtc is not null) ? " " + T["row.hours_freed"] : "")</div>
+                                    }
+                                    @if (view.CreditedByRow.TryGetValue(row.Id, out var credited))
+                                    {
+                                        <div class="small muted">@T["row.credited", Formats.Money(credited)]</div>
+                                    }
+                                </td>
+                                <td class="num">@Formats.Number(row.Quantity, Text.CurrentLanguage) @row.Unit</td>
+                                <td class="num">
+                                    @Formats.Price(row.UnitPrice, Text.CurrentLanguage)
+                                    @if (row.DiscountPercent != 0m)
+                                    {
+                                        <div class="small muted">@T["row.discount_short", Formats.Percent(row.DiscountPercent)]</div>
+                                    }
+                                </td>
+                                <td class="num">@(row.VatKind == VatKind.Rate ? row.VatRate is { } rate ? Formats.Percent(rate) : T["vat.missing"] : T["vat." + row.VatKind.ToString().ToLowerInvariant()])</td>
+                                <td class="num">@Formats.Money(row.Amount)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <TotalsTable Totals="[.. Invoice.Vat.OrderBy(v => v.Kind).ThenByDescending(v => v.Rate).Select(v => v.Total)]" />
+        </section>
+
+        @if (Invoice is { IsDraft: false, Kind: InvoiceKind.Invoice })
+        {
+            <section class="card" aria-labelledby="payments-title">
+                <div class="card-head"><h2 id="payments-title">@T["payments.title"]</h2><strong id="open-amount">@T["payments.open", Formats.Money(Invoice.OpenAmount)]</strong></div>
+                @if (Invoice.Payments.Count > 0)
+                {
+                    <ul class="card-list" id="payments">
+                        @foreach (var payment in Invoice.Payments.OrderBy(p => p.Date).ThenBy(p => p.Id))
+                        {
+                            <li>
+                                <div class="list-item">
+                                    <span class="@(payment.IsRemoved ? "removed" : "")">@Formats.Date(payment.Date) · <strong>@Formats.Money(payment.Amount)</strong> @payment.Note</span>
+                                    <span class="small muted">@payment.CreatedByName</span>
+                                    @if (canEdit && !payment.IsRemoved && removing != payment.Id)
+                                    {
+                                        <button type="button" class="btn btn-ghost btn-sm" aria-label="@T["payments.remove_named", Formats.Money(payment.Amount), Formats.Date(payment.Date)]" @onclick="() => (removing, reason) = (payment.Id, null)">@T["payments.remove"]…</button>
+                                    }
+                                </div>
+                                @if (payment.IsRemoved)
+                                {
+                                    <p class="small">@T["payments.removed", payment.RemovedByName, payment.RemovedReason]</p>
+                                }
+                                else if (removing == payment.Id)
+                                {
+                                    <form class="row mt-half" @onsubmit="RemoveAsync">
+                                        <label for="p-reason">@T["payments.reason"]</label>
+                                        <input id="p-reason" class="input grow" maxlength="@Payment.NoteMaxLength" @bind="reason" />
+                                        <button type="submit" class="btn btn-danger">@T["payments.remove"]</button>
+                                        <button type="button" class="btn btn-ghost" @onclick="() => removing = null">@T["app.cancel"]</button>
+                                    </form>
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+                @if (canEdit && Invoice.OpenAmount != 0m)
+                {
+                    <form class="card-body border-top stack-sm" id="payment-form" @onsubmit="PayAsync">
+                        <h3>@T[Invoice.OpenAmount > 0m ? "payments.add" : "payments.refund"]</h3>
+                        <div class="form-grid">
+                            <div class="field"><label for="p-date">@T["payments.date"]</label><input id="p-date" type="date" class="input" @bind="paymentDate" /></div>
+                            <div class="field"><label for="p-amount">@T["payments.amount"]</label><input id="p-amount" class="input" inputmode="decimal" maxlength="20" @bind="paymentAmount" /></div>
+                            <div class="field"><label for="p-note">@T["payments.note"]</label><input id="p-note" class="input" maxlength="@Payment.NoteMaxLength" @bind="paymentNote" /></div>
+                        </div>
+                        <div class="form-actions"><button type="submit" class="btn btn-primary">@T["payments.save"]</button></div>
+                    </form>
+                }
+            </section>
+        }
+        @if (view.CreditNotes.Count > 0)
+        {
+            <section class="card" aria-labelledby="credits-title">
+                <div class="card-head"><h2 id="credits-title">@T["credits.title"]</h2></div>
+                <ul class="card-list">
+                    @foreach (var note in view.CreditNotes)
+                    {
+                        <li><a href="/invoices/@note.Id">@note.Number</a> · @Formats.Date(note.IssueDate!.Value) · <strong>@Formats.Money(note.GrossTotal)</strong> · @note.CreditReason</li>
+                    }
+                </ul>
+            </section>
+        }
+    </div>
+
+    <aside class="stack">
+        <section class="card card-body stack-sm">
+            <h2>@T["invoice.details"]</h2>
+            <dl class="facts">
+                @Fact("invoice.title", Invoice.Title)
+                @Fact("invoice.date", Date(Invoice.IssueDate))
+                @if (Invoice.Kind == InvoiceKind.Invoice)
+                {
+                    @Fact("invoice.due", Date(Invoice.DueDate) ?? T["invoice.term_days", Invoice.PaymentTermDays])
+                }
+                @Fact("invoice.delivery", Invoice.DeliveryStart is { } start ? $"{Formats.Date(start)} – {Date(Invoice.DeliveryDate)}" : Date(Invoice.DeliveryDate))
+                @Fact("invoice.reference_number", Invoice.ReferenceNumber is { } reference ? BankReference.Format(reference) : null)
+                @Fact("invoice.reference", Invoice.Reference)
+                @Fact("invoice.language", T["language." + Invoice.Language])
+                @Fact("invoice.credit_reason", Invoice.CreditReason)
+                @if (Invoice.Credits is { } original)
+                {
+                    <dt>@T["invoice.credits"]</dt>
+                    <dd><a href="/invoices/@original.Id">@original.Number</a></dd>
+                }
+                @if (Invoice.Project.IsSet)
+                {
+                    <dt>@T["invoice.project"]</dt>
+                    <dd>@Link(Invoice.Project)</dd>
+                }
+                @if (Invoice.Source.IsSet)
+                {
+                    <dt>@T["invoice.source"]</dt>
+                    <dd>@Link(Invoice.Source)</dd>
+                }
+                @Fact("invoice.notes", Invoice.Notes)
+            </dl>
+        </section>
+        <section class="card card-body stack-sm">
+            <h2>@T["invoice.customer"]</h2>
+            <dl class="facts">
+                @Fact("customer.name", Invoice.Buyer.Name)
+                @Fact("customer.number", Invoice.Buyer.CustomerNumber)
+                @Fact("customer.business_id", Invoice.Buyer.BusinessId)
+                @Fact("customer.vat_id", Invoice.Buyer.VatId)
+                @Fact("customer.contact", Invoice.Buyer.ContactPerson)
+                @Fact("customer.address", Invoice.Buyer.Address)
+                @Fact("customer.billing_address", Invoice.Buyer.BillingAddress)
+                @Fact("customer.email", Invoice.Buyer.Email)
+                @Fact("customer.phone", Invoice.Buyer.Phone)
+                @if (Invoice.BuyerSource.IsSet)
+                {
+                    <dt>@T["customer.from"]</dt>
+                    <dd>@Link(Invoice.BuyerSource)</dd>
+                }
+            </dl>
+        </section>
+        <section class="card card-body stack-sm">
+            <h2>@T["invoice.history"]</h2>
+            <ol class="timeline">
+                @foreach (var step in history)
+                {
+                    <li><span class="timeline-when">@Formats.DateTime(zone.ToLocal(step.Utc))</span><span>@T["action." + step.Action]</span><span class="muted">@step.ActorName</span></li>
+                }
+            </ol>
+            @if (view.Sha256 is { } hash)
+            {
+                <p class="small muted">@T["invoice.hash"] <span class="code">@hash</span></p>
+            }
+        </section>
+    </aside>
+</div>
+</Ready>
+
+@code {
+    private InvoiceView? view;
+    private List<AuditEntry> history = [];
+    private IReadOnlyList<string> problems = [];
+    private DateOnly today;
+    private ZoneClock zone = default!;
+    private bool canEdit;
+    private bool deleting;
+    private bool askUnchecked;
+    private bool issueUnchecked;
+    private int? removing;
+    private string? reason;
+    private DateOnly? paymentDate;
+    private string? paymentAmount;
+    private string? paymentNote;
+
+    [Parameter]
+    public int Id { get; set; }
+
+    private Invoice Invoice => view!.Invoice;
+
+    private int Hours => Invoice.Rows.Sum(r => r.Hours.Count);
+
+    private bool CanCredit => Invoice is { IsDraft: false, Kind: InvoiceKind.Invoice, Settlement: not Settlement.Credited };
+
+    private string Heading => view is null ? T["nav.invoices"]
+        : Invoice.IsDraft ? T["invoice.draft_title", Invoice.Title.Length > 0 ? Invoice.Title : $"#{Invoice.Id}"]
+        : T[Invoice.Kind == InvoiceKind.CreditNote ? "invoice.credit_note_title" : "invoice.issued_title", Invoice.Number];
+
+    protected override Task OnParametersSetAsync() => TryAsync(LoadAsync);
+
+    private async Task LoadAsync(Actor actor)
+    {
+        canEdit = actor.CanEdit;
+        today = await Clocks.TodayAsync();
+        zone = await Clocks.ForAsync(actor);
+        view = await Invoices.GetAsync(actor, Id);
+        history = await Invoices.HistoryAsync(actor, Id);
+        problems = Invoice.IsDraft && canEdit ? await Invoices.ProblemsAsync(Invoice) : [];
+        (paymentDate, paymentAmount, paymentNote, removing) = (today, RowForm.Cents(Invoice.OpenAmount), null, null);
+    }
+
+    private async Task IssueAsync()
+    {
+        var hours = Invoice.Rows.SelectMany(r => r.Hours).ToList();
+        HoursCheck? check = null;
+        if (hours.Count > 0)
+        {
+            check = issueUnchecked ? new(null, Unchecked: true) : await Time.CheckAsync((await AuthState).User, hours, Text.CurrentLanguage);
+        }
+        if (await TryAsync(actor => Invoices.IssueAsync(actor, Id, Invoice.Version, check)))
+        {
+            await TryAsync(LoadAsync);
+        }
+        // Only when the other app gave no answer can the person go on without it.
+        askUnchecked = askUnchecked || Refusal == "hours_unchecked";
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (await TryAsync(actor => Invoices.DeleteDraftAsync(actor, Id, Invoice.Version)))
+        {
+            Navigation.NavigateTo("/");
+        }
+    }
+
+    private Task PayAsync() => TryAsync(async actor =>
+    {
+        if (paymentDate is not { } date)
+        {
+            throw new WorkException("payment_date");
+        }
+        await Invoices.AddPaymentAsync(actor, Id, date, Input.TryNumber(paymentAmount, 2, out var amount) ? amount : throw new WorkException("payment_amount"), paymentNote);
+        await LoadAsync(actor);
+    });
+
+    private Task RemoveAsync() => TryAsync(async actor =>
+    {
+        await Invoices.RemovePaymentAsync(actor, Id, removing!.Value, reason);
+        await LoadAsync(actor);
+    });
+
+    private static string? Date(DateOnly? date) => date is { } day ? Formats.Date(day) : null;
+
+    private RenderFragment Fact(string key, string? value) => string.IsNullOrEmpty(value) ? (_ => { }) : @<text><dt>@T[key]</dt><dd class="pre">@value</dd></text>;
+
+    private static RenderFragment Link(RecordRef reference) => @<SourceLink App="@reference.App" Title="@reference.Title" Url="@reference.Url" />;
+}
