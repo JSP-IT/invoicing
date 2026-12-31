@@ -16,6 +16,10 @@ public static partial class SuiteIds
     /// <summary>The id of an invoice or a credit note.</summary>
     public static string Invoice(int id) => string.Create(CultureInfo.InvariantCulture, $"invoice:{id}");
 
+    /// <summary>The number of a record at the end of the address of its page, or null when the address does not have one.</summary>
+    public static string? Number(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var address) && NumberPattern().Match(address.AbsolutePath) is { Success: true } number ? number.Groups[1].Value : null;
+
     /// <summary>Reads a list of 1 to 50 ids separated by commas.</summary>
     public static bool TryGetList(string? text, out List<string> ids)
     {
@@ -32,6 +36,9 @@ public static partial class SuiteIds
 
     [GeneratedRegex(@"^[A-Za-z0-9_.:-]{1,80}\z")]
     private static partial Regex IdPattern();
+
+    [GeneratedRegex(@"/([0-9]{1,18})/?\z")]
+    private static partial Regex NumberPattern();
 
     [GeneratedRegex(@"^[a-z0-9-]{1,40}\z")]
     private static partial Regex AppPattern();

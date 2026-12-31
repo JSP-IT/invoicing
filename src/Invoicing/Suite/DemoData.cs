@@ -11,7 +11,8 @@ namespace Invoicing.Suite;
 /// <summary>
 /// The example data that the suite's administrator adds and removes: fictitious customers and their invoices in every
 /// state. Every row is marked, and only marked rows are removed. Example invoices have a seller and numbers of their own,
-/// so they never take a number of the real series, and their PDF says that they are examples.
+/// so they never take a number of the real series, and their PDF says that they are examples. The company, the customers
+/// and the club room renovation are the same as in the example data of the other apps of Business Suite.
 /// </summary>
 public static class DemoData
 {
@@ -75,9 +76,10 @@ public static class DemoData
             db.Customers.Add(customer);
             return customer;
         }
-        var housing = NewCustomer("housing", "7654321-0", "D-101");
-        var shop = NewCustomer("shop", "2345678-9", "D-102");
-        var person = NewCustomer("private", "", "D-103", person: true);
+        // Invented business IDs and the customer numbers, the same as in Customer Management.
+        var housing = NewCustomer("housing", "0000001-9", "1001");
+        var shop = NewCustomer("shop", "0000003-5", "1003");
+        var person = NewCustomer("private", "", "1006", person: true);
         await db.SaveChangesAsync(ct);
 
         // During the office hours of the day, but never later than now.
@@ -96,6 +98,8 @@ public static class DemoData
         {
             var form = new InvoiceForm { PaymentTermDays = term };
             form.Take(customer);
+            // Customer Management finds the invoices by it.
+            form.Buyer.BusinessKey = Buyer.Key(customer.BusinessId);
             var at = At(today.AddDays(day), 8);
             var invoice = new Invoice
             {
@@ -135,16 +139,16 @@ public static class DemoData
         var paid = await DraftAsync("inspection", shop, -45, 14, ("inspection", 1m, "each", 390m, 0m), ("report", 3m, "hour", 68m, 0m));
         await IssueAsync(paid, -45);
         await PayAsync(paid, -33, paid.GrossTotal);
-        await IssueAsync(await DraftAsync("clubroom", housing, -30, 14, ("painting", 24m, "hour", 62m, 0m), ("materials", 1m, "lot", 480m, 0m), ("travel", 86m, "km", 0.55m, 0m)), -30);
-        var credited = await DraftAsync("maintenance", shop, -20, 30, ("maintenance", 1m, "month", 850m, 10m), ("parts", 12m, "each", 14.9m, 0m));
+        await IssueAsync(await DraftAsync("upkeep", housing, -30, 14, ("maintenance", 1m, "lot", 1450m, 0m), ("extra", 6m, "hour", 62m, 0m), ("travel", 86m, "km", 0.55m, 0m)), -30);
+        var credited = await DraftAsync("cafe", shop, -20, 30, ("lamps", 10m, "each", 120.15m, 0m), ("electrical", 8m, "hour", 59.8m, 0m), ("design", 3m, "hour", 75m, 0m));
         await IssueAsync(credited, -20);
         await IssueAsync(await DraftAsync("repair", person, -14, 14, ("repair", 5.5m, "hour", 58m, 0m)), -14);
         var part = await DraftAsync("kitchen", housing, -10, 14, ("design", 16m, "hour", 74m, 0m), ("furniture", 1m, "lot", 2450m, 5m));
         await IssueAsync(part, -10);
         await PayAsync(part, -1, Money.Round(part.GrossTotal / 2m));
 
-        // Two of the twelve parts came back.
-        var row = credited.Rows.Single(r => r.Quantity == 12m);
+        // Two of the ten lamps came back.
+        var row = credited.Rows.Single(r => r.Quantity == 10m);
         var (net, vat) = (2m * row.UnitPrice, Money.Round(2m * row.UnitPrice * 0.255m));
         var note = new Invoice
         {
@@ -174,8 +178,65 @@ public static class DemoData
         credited.Settle();
         Step("invoice.credited", credited, At(today.AddDays(-5), 9), string.Create(CultureInfo.InvariantCulture, $"credit_note:{note.Id} number:{note.Number} total:{Audit.Amount(-note.GrossTotal)}"));
 
-        var draft = await DraftAsync("autumn", housing, 0, 14, ("maintenance", 1m, "month", 850m, 0m), ("extra", 6m, "hour", 62m, 0m));
+        // The work starts in two weeks. The first part is the materials, with the quantities and prices of the accepted quotation.
+        var draft = await DraftAsync("clubroom", housing, 0, 14, ("vinyl", 40m, "square", 33.08m, 0m), ("paint", 6m, "each", 80.6m, 0m));
         Step("invoice.created", draft, draft.CreatedUtc);
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>A text of the example data in both languages: the set may be in either.</summary>
+    private static string[] Both(string key) => [Text.Get("fi", "demo." + key), Text.Get("en", "demo." + key)];
+
+    /// <summary>The invoice that the examples of the other apps are about too: that of the first part of the club room renovation.</summary>
+    private static IQueryable<Invoice> ClubRoom(InvoicingDbContext db)
+    {
+        var titles = Both("clubroom");
+        return db.Invoices.Where(i => i.IsDemo && i.Kind == InvoiceKind.Invoice && titles.Contains(i.Title)).OrderBy(i => i.Id);
+    }
+
+    /// <summary>The pages of the example records that other apps link to, by the keys of the integration contract.</summary>
+    public static async Task<Dictionary<string, string>> RecordsAsync(InvoicingDbContext db, SuiteSettings suite, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(suite);
+        var id = suite.PublicUrl.Length == 0 ? 0 : await ClubRoom(db).Select(i => i.Id).FirstOrDefaultAsync(ct);
+        return id == 0 ? [] : new() { ["invoice-clubroom"] = InvoiceDrafts.Page(suite, id) };
+    }
+
+    /// <summary>
+    /// Links the example records to those of the other apps, whose addresses the dashboard tells: the customer, and the
+    /// club room renovation while its invoice is a draft, because an issued invoice does not change. Other keys and real
+    /// records are left alone. The id of a record is the number at the end of its address, so that the other apps
+    /// recognize their own record, for example Cashflow Planner the quotation that the invoice covers.
+    /// </summary>
+    public static async Task LinkAsync(InvoicingDbContext db, IReadOnlyDictionary<string, string> links, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(links);
+        RecordRef? Link(string key, string app, string kind, string title) =>
+            links.TryGetValue(key, out var url) && url.Length <= RecordRef.UrlMaxLength && SuiteIds.Number(url) is { } number ? new() { App = app, Id = kind + ":" + number, Title = title, Url = url } : null;
+        RecordRef? Buyer(string name) => Link("customer-koivurinne", SuiteRecords.CustomerApp, "customer", name);
+
+        var names = Both("housing");
+        foreach (var customer in await db.Customers.Where(c => c.IsDemo && names.Contains(c.Name)).ToListAsync(ct))
+        {
+            customer.Source = Buyer(customer.Name) ?? customer.Source;
+        }
+        if (await ClubRoom(db).Include(i => i.Rows).FirstOrDefaultAsync(ct) is { IsDraft: true } draft)
+        {
+            var work = Text.Get(draft.Language, "demo.project");
+            draft.BuyerSource = Buyer(draft.Buyer.Name) ?? draft.BuyerSource;
+            draft.Project = Link("project-clubroom", SuiteProjects.App, "project", work) ?? draft.Project;
+            if (Link("quotation-clubroom", "quotation-calculator", "quote", work) is { } quotation)
+            {
+                if (!draft.Source.IsSet)
+                {
+                    // Its rows are those of the quotation, so once it has been issued it covers that much of the sale.
+                    draft.Rows.ForEach(r => r.SourceRowId = $"row:{r.Position}");
+                }
+                draft.Source = quotation;
+            }
+        }
         await db.SaveChangesAsync(ct);
     }
 }

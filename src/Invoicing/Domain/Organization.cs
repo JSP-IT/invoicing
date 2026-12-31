@@ -3,6 +3,8 @@ namespace Invoicing.Domain;
 /// <summary>Where a record came from: an app of the suite, the record's id there, its name at that moment and its page.</summary>
 public sealed class RecordRef
 {
+    public const int UrlMaxLength = 500;
+
     public string? App { get; set; }
 
     public string? Id { get; set; }

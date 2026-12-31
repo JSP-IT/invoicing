@@ -148,7 +148,7 @@ public static class SuiteRecords
                 InvoiceDrafts.StatusOf(i.Invoice, today), null, InvoiceDrafts.Page(suite, i.Invoice.Id))).ToList();
 
         var covering = await db.Invoices.AsNoTracking().Include(i => i.Rows)
-            .Where(i => i.Status == InvoiceStatus.Issued && i.Kind == InvoiceKind.Invoice && !i.IsDemo && i.Source.App != null && i.Source.Id != null && i.Settlement != Settlement.Credited)
+            .Where(i => i.Status == InvoiceStatus.Issued && i.Kind == InvoiceKind.Invoice && i.Source.App != null && i.Source.Id != null && i.Settlement != Settlement.Credited)
             .OrderByDescending(i => i.Sequence).Take(MaxCashflowItems).ToListAsync(ct);
         var ids = covering.Select(i => i.Id).ToList();
         var credited = InvoiceService.CreditedRows(await db.Invoices.AsNoTracking().Include(i => i.Rows).Where(i => i.CreditsId != null && ids.Contains(i.CreditsId.Value)).ToListAsync(ct));
