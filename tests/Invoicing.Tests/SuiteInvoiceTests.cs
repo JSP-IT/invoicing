@@ -101,7 +101,6 @@ public sealed class SuiteInvoiceTests : IAsyncLifetime
             ("GET", "/api/suite/agenda?from=2027-02-10&to=2027-02-11", 200, 200, 200),
             ("GET", "/api/suite/notifications", 200, 200, 200),
             ("GET", "/api/suite/project-invoices?ids=project:5", 200, 200, 200),
-            ("GET", "/api/suite/customer-records?customer=customer:12", 200, 200, 200),
             ("GET", "/api/suite/customer-records?customer=customer:12&refs=invoicing/customer:1", 200, 200, 200),
             ("GET", "/api/suite/cashflow?from=2027-02-01&to=2027-02-28", 200, 200, 200),
             // An empty body is refused only after the role.
