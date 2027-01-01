@@ -103,6 +103,7 @@ public sealed class SuiteInvoiceTests : IAsyncLifetime
             ("GET", "/api/suite/project-invoices?ids=project:5", 200, 200, 200),
             ("GET", "/api/suite/customer-records?customer=customer:12&refs=invoicing/customer:1", 200, 200, 200),
             ("GET", "/api/suite/cashflow?from=2027-02-01&to=2027-02-28", 200, 200, 200),
+            ("GET", "/api/suite/recorded-payments?from=2027-02-01&to=2027-02-28", 200, 200, 200),
             ("GET", "/api/suite/invoiced-time?from=2027-02-01&to=2027-02-28", 200, 200, 200),
             ("GET", "/api/suite/source-invoices?app=contract-reminder&id=contract:17", 200, 200, 200),
             // An empty body is refused only after the role.
@@ -652,6 +653,43 @@ public sealed class SuiteInvoiceTests : IAsyncLifetime
         foreach (var refs in new[] { "customer:3", "invoicing/", "/customer:3", "Invoicing/customer:3", "invoicing/customer%203", "invoicing/customer:3/4", "invoicing/customer:3,", string.Join(',', Enumerable.Range(1, 51).Select(i => $"timesheet/customer:{i}")) })
         {
             await SingleSignOnTests.ProblemAsync(await SendAsync(HttpMethod.Get, "/api/suite/customer-records?customer=customer:12&refs=" + refs, "viewer"), "validation");
+        }
+    }
+
+    [Fact]
+    public async Task The_recorded_payments_are_told_once_until_they_are_removed()
+    {
+        const string Month = "/api/suite/recorded-payments?from=2027-02-01&to=2027-02-28";
+        async Task<string> ItemsAsync(string url = Month) => string.Join(", ", JsonNode.Parse(await GetAsync(url))!["items"]!.AsArray().Select(i => $"{i!["date"]} {i["direction"]} {i["amount"]}"));
+        Assert.Equal("""{"contract":1,"app":"invoicing","name":"Invoicing","currency":"EUR","more":false,"items":[]}""", await GetAsync(Month));
+        var invoice = await IssuedAsync();
+        await Invoices.AddPaymentAsync(eero, invoice.Id, Today, 992.94m, "First part");
+        await Invoices.AddPaymentAsync(eero, invoice.Id, Today.AddDays(-1), 1000m, null);
+        await using var db = await app.DbAsync();
+        var first = await db.Payments.AsNoTracking().SingleAsync(p => p.Amount == 992.94m);
+        // The note is not told. Each payment has an id of its own, which does not change.
+        var item = JsonNode.Parse(await GetAsync(Month))!["items"]![0]!.ToJsonString();
+        Assert.Equal($$"""{"id":"payment:{{first.Uid}}","source":"invoice:{{invoice.Id}}","direction":"in","date":"2027-02-10","amount":"992.94","title":"1001 Club room renovation","counterparty":"Asunto Oy Koivurinne","url":"http://invoicing.example.test/invoices/{{invoice.Id}}"}""", item);
+        Assert.Equal("2027-02-10 in 992.94, 2027-02-09 in 1000.00", await ItemsAsync());
+        Assert.Equal("2027-02-09 in 1000.00", await ItemsAsync("/api/suite/recorded-payments?from=2027-02-09&to=2027-02-09"));
+
+        // What was paid too much, after a credit, is money out when it is paid back.
+        await Invoices.CreditAsync(eero, invoice.Id, [new(invoice.Rows.Single(r => r.SourceRowId == "row:8").Id, 100m)], "Not used", false);
+        await Invoices.AddPaymentAsync(eero, invoice.Id, Today, -125.50m, null);
+        Assert.Equal("2027-02-10 out 125.50, 2027-02-10 in 992.94, 2027-02-09 in 1000.00", await ItemsAsync());
+
+        // A payment that was recorded by mistake is removed, and the right one is another payment.
+        var refund = await db.Payments.AsNoTracking().SingleAsync(p => p.Amount < 0m);
+        await Invoices.RemovePaymentAsync(eero, invoice.Id, refund.Id, "Not paid back");
+        await Invoices.RemovePaymentAsync(eero, invoice.Id, first.Id, "Wrong sum");
+        await Invoices.AddPaymentAsync(eero, invoice.Id, Today, 867.44m, null);
+        Assert.Equal("2027-02-10 in 867.44, 2027-02-09 in 1000.00", await ItemsAsync());
+        Assert.DoesNotContain(first.Uid.ToString(), await GetAsync(Month), StringComparison.Ordinal);
+
+        await GetAsync("/api/suite/recorded-payments?from=2027-01-01&to=2029-01-01");
+        foreach (var range in new[] { "", "?from=2027-01-01", "?from=2027-01-02&to=2027-01-01", "?from=2027-01-01&to=2029-01-02" })
+        {
+            await SingleSignOnTests.ProblemAsync(await SendAsync(HttpMethod.Get, "/api/suite/recorded-payments" + range, "viewer"), "invalid_range");
         }
     }
 
