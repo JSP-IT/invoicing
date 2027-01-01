@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - **Contract Reminder** can make an invoice draft of the payments of a contract, such as its months. `GET /api/suite/source-invoices`
   tells which of them are on a draft or an issued invoice. A deleted draft or a full credit frees the payment for a new invoice.
+- **Cashflow Planner** can take the payments recorded on invoices to its actual payments. `GET /api/suite/recorded-payments` tells
+  them, each with an id that never changes. A payment that is removed here is no longer there.
 - The cash flow forecast is told which payment of a contract an invoice is for (`item` in `covers`), so that an invoice for January
   takes the place of January and not of the next payment.
 

@@ -43,9 +43,14 @@ public sealed record InvoicedRow(string Row, string Status, InvoiceLink Invoice)
 
 public sealed record SourceInvoicesResponse(int Contract, string App, string Name, bool More, IReadOnlyList<InvoicedRow> Items);
 
+/// <summary>A payment that was recorded on an invoice: money in, or out when too much was paid back.</summary>
+public sealed record RecordedPayment(string Id, string Source, string Direction, string Date, string Amount, string Title, string Counterparty, string Url);
+
+public sealed record RecordedPaymentsResponse(int Contract, string App, string Name, string Currency, bool More, IReadOnlyList<RecordedPayment> Items);
+
 /// <summary>
 /// What the other apps read about invoices (integration contract 1): a project's sums, a customer's invoices, the expected
-/// payments, the hours that are on an invoice, and the invoices that were made from a record of another app.
+/// and the recorded payments, the hours that are on an invoice, and the invoices that were made from a record of another app.
 /// </summary>
 public static class SuiteRecords
 {
@@ -53,6 +58,7 @@ public static class SuiteRecords
     public const string CustomerPath = "/api/suite/customer-records";
     public const string CashflowPath = "/api/suite/cashflow";
     public const string InvoicedTimePath = "/api/suite/invoiced-time";
+    public const string PaymentsPath = "/api/suite/recorded-payments";
     public const string SourcePath = "/api/suite/source-invoices";
 
     /// <summary>The most rows in one answer about a record of another app.</summary>
@@ -100,6 +106,13 @@ public static class SuiteRecords
             SuiteApi.RunAsync(http, refusal: null, async caller =>
                 SuiteApi.TryGetDay(from, out var first) && SuiteApi.TryGetDay(to, out var last) && last >= first && last.DayNumber - first.DayNumber <= MaxCashflowDays
                     ? Results.Json(await CashflowAsync(dbFactory, caller, suite, await clocks.TodayAsync(ct), first, last, ct))
+                    : SuiteErrors.Problem(StatusCodes.Status400BadRequest, "invalid_range", caller.T("error.api_validation"),
+                        $"from and to must be dates in the form YYYY-MM-DD, in this order and at most {MaxCashflowDays} days apart."))).AllowAnonymous();
+
+        app.MapGet(PaymentsPath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, SuiteSettings suite, string? from, string? to, CancellationToken ct) =>
+            SuiteApi.RunAsync(http, refusal: null, async caller =>
+                SuiteApi.TryGetDay(from, out var first) && SuiteApi.TryGetDay(to, out var last) && last >= first && last.DayNumber - first.DayNumber <= MaxCashflowDays
+                    ? Results.Json(await PaymentsAsync(dbFactory, caller, suite, first, last, ct))
                     : SuiteErrors.Problem(StatusCodes.Status400BadRequest, "invalid_range", caller.T("error.api_validation"),
                         $"from and to must be dates in the form YYYY-MM-DD, in this order and at most {MaxCashflowDays} days apart."))).AllowAnonymous();
 
@@ -206,6 +219,24 @@ public static class SuiteRecords
             .Select(c => new CashflowCover(SuiteIds.Invoice(c.Invoice.Id), c.Invoice.Source.App!, c.Invoice.Source.Id!, c.Item, Amount(c.Amount), SuiteApi.Day(c.Invoice.DueDate!.Value),
                 SuiteReader.Limit($"{c.Invoice.Number} {c.Invoice.Buyer.Name}", 160), InvoiceDrafts.Page(suite, c.Invoice.Id))).ToList();
         return new(1, SuiteSettings.App, SuiteApps.Name(SuiteSettings.App, caller.Language), Invoice.Euro, items, covers);
+    }
+
+    /// <summary>
+    /// The payments recorded on invoices, by the day of the payment, the newest first. A payment that was removed is not there.
+    /// The ids stay the same when the data moves to another installation.
+    /// </summary>
+    private static async Task<RecordedPaymentsResponse> PaymentsAsync(IDbContextFactory<InvoicingDbContext> dbFactory, SuiteCaller caller, SuiteSettings suite, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var found = await db.Payments.AsNoTracking().Where(p => p.RemovedUtc == null && p.Date >= from && p.Date <= to)
+            .Join(db.Invoices, p => p.InvoiceId, i => i.Id, (p, i) => new { Payment = p, Invoice = i })
+            .OrderByDescending(f => f.Payment.Date).ThenByDescending(f => f.Payment.Id).Take(MaxCashflowItems + 1).ToListAsync(ct);
+        return new(1, SuiteSettings.App, SuiteApps.Name(SuiteSettings.App, caller.Language), Invoice.Euro, found.Count > MaxCashflowItems,
+        [
+            .. found.Take(MaxCashflowItems).Select(f => new RecordedPayment($"payment:{f.Payment.Uid:D}", SuiteIds.Invoice(f.Invoice.Id), f.Payment.Amount > 0m ? "in" : "out",
+                SuiteApi.Day(f.Payment.Date), Amount(Math.Abs(f.Payment.Amount)), SuiteReader.Limit(InvoiceDrafts.Title(f.Invoice), 160), SuiteReader.Limit(f.Invoice.Buyer.Name, 160),
+                InvoiceDrafts.Page(suite, f.Invoice.Id))),
+        ]);
     }
 
     /// <summary>The VAT in the open amount, in the proportion that it has in what is left after credits.</summary>

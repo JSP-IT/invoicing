@@ -213,6 +213,7 @@ other apps that are in Business Suite 0.20.0 or later.
 | Project Management | Invoices of a project, from this app | Only sums | Its setting `SUITE_PROJECT_INVOICES_URL`, a role here |
 | Customer Management | Invoices of a customer, from this app | Number, title, status, date and a link | A role here |
 | Cashflow Planner | Expected payments, from this app | Open amounts by due date, and what they replace in other apps | A Cashflow Planner that knows `covers`; otherwise a quotation and its invoice are counted twice |
+| Cashflow Planner | Recorded payments, from this app | Day, amount, the invoice's number and title, the customer and a link. No notes | Its setting `SUITE_RECORDED_PAYMENTS_URL`, a role here |
 
 **Example of the hours**: an editor writes a draft, chooses *Add hours*, picks the approved hours of the project for January and
 gives the price of an hour. The hours become rows. Before the invoice is issued, Timesheet is asked whether they are still approved

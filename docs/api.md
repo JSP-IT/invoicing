@@ -22,6 +22,7 @@ They exist only when [single sign-on](../README.md#single-sign-on) is on and ans
 | `GET /api/suite/project-invoices` | any | Sums of the invoices of projects, for Project Management |
 | `GET /api/suite/customer-records` | any | The invoices of a customer, for Customer Management |
 | `GET /api/suite/cashflow` | any | Expected payments, for Cashflow Planner |
+| `GET /api/suite/recorded-payments` | any | The payments recorded on invoices, for Cashflow Planner |
 | `GET /api/suite/invoiced-time` | any | The time entries that are on an invoice, for Timesheet |
 | `GET /api/suite/source-invoices` | any | The rows of a record of another app that are on an invoice, for Contract Reminder |
 | `GET /api/suite/demo` | any | Whether there is example data, and the address of the invoice of the club room renovation |
@@ -227,6 +228,33 @@ newest. `total` counts all, also those over the limit.
 - An item has no `origin`. By the contract a cover also reaches records whose `origin` is the covered record, so an invoice
   that named its quotation there could be covered by itself.
 - At most 2000 of both.
+
+## Recorded payments
+
+`GET /api/suite/recorded-payments?from=2027-02-01&to=2027-02-28`, at most 731 days: the payments that have been recorded on
+invoices, so that Cashflow Planner can take them to the actual payments.
+
+```json
+{
+  "contract": 1,
+  "app": "invoicing",
+  "name": "Invoicing",
+  "currency": "EUR",
+  "more": false,
+  "items": [
+    {
+      "id": "payment:0c9f5f0e-6a53-4c0a-9f8b-1f2d3c4b5a69", "source": "invoice:12", "direction": "in", "date": "2027-02-12", "amount": "600.00",
+      "title": "1042 Club room renovation", "counterparty": "Asunto Oy Koivurinne", "url": "https://invoices.example.com/invoices/12"
+    }
+  ]
+}
+```
+
+- Each payment of an invoice is an item of its own, by the day of the payment and the newest first. `direction` is `out` for money
+  that was paid back.
+- **`id` never changes** and is never used for another payment. A payment that was removed is not there any more. A wrong payment is
+  corrected by removing it and recording the right one, which has a new id.
+- The note of the payment is not told. At most 2000 payments; `more` is `true` when there were more.
 
 ## Invoiced hours
 
