@@ -67,6 +67,8 @@ program, and it does not keep the books or make a VAT return. It is made for Fin
 | **Dark theme** | **Settings** (administrators) |
 | <img src="docs/screenshots/invoices-phone.png" alt="The list of invoices on a phone" width="300"> | ![A draft tells which details of its customer have changed, with a button to take them](docs/screenshots/customer-changed.png) |
 | **Phone** | **The customer's details have changed** in Customer Management |
+| ![Journeys of a file of Mileage Tracker, chosen for an invoice with the price of a kilometre](docs/screenshots/journeys.png) | |
+| **Journeys** made for the customer, from a file of Mileage Tracker | |
 
 <details>
 <summary>Kuvat suomeksi (in Finnish)</summary>
@@ -81,8 +83,8 @@ program, and it does not keep the books or make a VAT return. It is made for Fin
 | **Hyvityslasku** | **Asetukset** (ylläpitäjät) |
 | ![Sama lasku tummalla teemalla](docs/screenshots/fi/invoice-dark.png) | <img src="docs/screenshots/fi/invoices-phone.png" alt="Laskut puhelimella" width="300"> |
 | **Tumma teema** | **Puhelin** |
-| ![Luonnos kertoo, mitkä asiakkaan tiedot ovat muuttuneet, ja painikkeella ne voi ottaa käyttöön](docs/screenshots/fi/customer-changed.png) | |
-| **Asiakkaan tiedot ovat muuttuneet** Asiakkuudenhallinnassa | |
+| ![Luonnos kertoo, mitkä asiakkaan tiedot ovat muuttuneet, ja painikkeella ne voi ottaa käyttöön](docs/screenshots/fi/customer-changed.png) | ![Ajopäiväkirjan tiedostosta laskulle valitut matkat ja kilometrin hinta](docs/screenshots/fi/journeys.png) |
+| **Asiakkaan tiedot ovat muuttuneet** Asiakkuudenhallinnassa | **Asiakkaalle ajetut matkat** Ajopäiväkirjan tiedostosta |
 
 </details>
 
