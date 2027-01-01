@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using Invoicing.Core;
 using Invoicing.Data;
 using Invoicing.Domain;
@@ -24,9 +25,9 @@ public sealed record CashflowItem(string Id, string Source, string Direction, st
 
 /// <summary>
 /// So much, with VAT, of what the record of the other app promised is on the invoice now, with the invoice's due date, name
-/// and address. The contract's "item", one payment of a repeating contract, is left out: no app tells it with a draft.
+/// and address. The item is one payment of a repeating record, such as the month of a contract, when the draft told it.
 /// </summary>
-public sealed record CashflowCover(string By, string App, string Source, string Amount, string Date, string Title, string Url);
+public sealed record CashflowCover(string By, string App, string Source, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Item, string Amount, string Date, string Title, string Url);
 
 public sealed record CashflowResponse(int Contract, string App, string Name, string Currency, IReadOnlyList<CashflowItem> Items, IReadOnlyList<CashflowCover> Covers);
 
@@ -37,9 +38,14 @@ public sealed record InvoicedEntry(string Entry, int Version, string Status, Inv
 
 public sealed record InvoicedTimeResponse(int Contract, string App, string Name, bool More, IReadOnlyList<InvoicedEntry> Items);
 
+/// <summary>A row of a record of another app that is on an invoice, with the id that the other app gave it and the invoice's status.</summary>
+public sealed record InvoicedRow(string Row, string Status, InvoiceLink Invoice);
+
+public sealed record SourceInvoicesResponse(int Contract, string App, string Name, bool More, IReadOnlyList<InvoicedRow> Items);
+
 /// <summary>
 /// What the other apps read about invoices (integration contract 1): a project's sums, a customer's invoices, the expected
-/// payments and the hours that are on an invoice.
+/// payments, the hours that are on an invoice, and the invoices that were made from a record of another app.
 /// </summary>
 public static class SuiteRecords
 {
@@ -47,6 +53,10 @@ public static class SuiteRecords
     public const string CustomerPath = "/api/suite/customer-records";
     public const string CashflowPath = "/api/suite/cashflow";
     public const string InvoicedTimePath = "/api/suite/invoiced-time";
+    public const string SourcePath = "/api/suite/source-invoices";
+
+    /// <summary>The most rows in one answer about a record of another app.</summary>
+    public const int MaxSourceRows = 2000;
 
     /// <summary>The app that owns the customers' ids.</summary>
     public const string CustomerApp = "customer-management";
@@ -98,6 +108,26 @@ public static class SuiteRecords
                 SuiteApi.TryGetDay(from, out var first) && SuiteApi.TryGetDay(to, out var last) && last >= first && last.DayNumber - first.DayNumber < SuiteTime.MaxDays
                     ? Results.Json(await InvoicedTimeAsync(dbFactory, caller, suite, first, last, ct))
                     : SuiteApi.Invalid(caller, $"from and to must be dates in the form YYYY-MM-DD, in this order and at most {SuiteTime.MaxDays} days with both included."))).AllowAnonymous();
+
+        app.MapGet(SourcePath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, ClockService clocks, SuiteSettings suite, string? app, string? id, CancellationToken ct) =>
+            SuiteApi.RunAsync(http, refusal: null, async caller => SuiteIds.IsApp(app) && SuiteIds.IsId(id)
+                ? Results.Json(await SourceAsync(dbFactory, caller, suite, await clocks.TodayAsync(ct), app!, id!, ct))
+                : SuiteApi.Invalid(caller, "app and id must be those of one record, such as app=contract-reminder and id=contract:17."))).AllowAnonymous();
+    }
+
+    /// <summary>
+    /// The rows of one record of another app that are on a draft or an issued invoice now. A row whose draft was deleted or
+    /// that was credited in full is not there, so the other app can offer it again.
+    /// </summary>
+    private static async Task<SourceInvoicesResponse> SourceAsync(IDbContextFactory<InvoicingDbContext> dbFactory, SuiteCaller caller, SuiteSettings suite, DateOnly today, string app, string id, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var rows = (await InvoiceDrafts.InvoicedRowsAsync(db, app, id, ct)).OrderByDescending(r => r.Invoice.Id).ThenBy(r => r.SourceRowId, StringComparer.Ordinal).ToList();
+        return new(1, SuiteSettings.App, SuiteApps.Name(SuiteSettings.App, caller.Language), rows.Count > MaxSourceRows,
+        [
+            .. rows.Take(MaxSourceRows).Select(r => new InvoicedRow(r.SourceRowId, InvoiceDrafts.StatusOf(r.Invoice, today),
+                new(SuiteIds.Invoice(r.Invoice.Id), SuiteReader.Limit(InvoiceDrafts.Title(r.Invoice), 200), InvoiceDrafts.Page(suite, r.Invoice.Id)))),
+        ]);
     }
 
     private static async Task<ProjectInvoicesResponse> ProjectsAsync(IDbContextFactory<InvoicingDbContext> dbFactory, SuiteCaller caller, List<string> projects, CancellationToken ct)
@@ -172,8 +202,8 @@ public static class SuiteRecords
             .OrderByDescending(i => i.Sequence).Take(MaxCashflowItems).ToListAsync(ct);
         var ids = covering.Select(i => i.Id).ToList();
         var credited = InvoiceService.CreditedRows(await db.Invoices.AsNoTracking().Include(i => i.Rows).Where(i => i.CreditsId != null && ids.Contains(i.CreditsId.Value)).ToListAsync(ct));
-        var covers = covering.OrderBy(i => i.Id).Select(i => (Invoice: i, Amount: Covered(i, credited))).Where(c => c.Amount > 0m)
-            .Select(c => new CashflowCover(SuiteIds.Invoice(c.Invoice.Id), c.Invoice.Source.App!, c.Invoice.Source.Id!, Amount(c.Amount), SuiteApi.Day(c.Invoice.DueDate!.Value),
+        var covers = covering.OrderBy(i => i.Id).SelectMany(i => Covers(i, credited).Select(c => (Invoice: i, c.Item, c.Amount))).Where(c => c.Amount > 0m).TakeLast(MaxCashflowItems)
+            .Select(c => new CashflowCover(SuiteIds.Invoice(c.Invoice.Id), c.Invoice.Source.App!, c.Invoice.Source.Id!, c.Item, Amount(c.Amount), SuiteApi.Day(c.Invoice.DueDate!.Value),
                 SuiteReader.Limit($"{c.Invoice.Number} {c.Invoice.Buyer.Name}", 160), InvoiceDrafts.Page(suite, c.Invoice.Id))).ToList();
         return new(1, SuiteSettings.App, SuiteApps.Name(SuiteSettings.App, caller.Language), Invoice.Euro, items, covers);
     }
@@ -191,7 +221,32 @@ public static class SuiteRecords
     /// </summary>
     internal static decimal Covered(Invoice invoice, IReadOnlyDictionary<int, decimal> credited) =>
         invoice.Rows.TrueForAll(r => r.SourceRowId is not null) ? invoice.GrossTotal - invoice.CreditedTotal
-            : InvoiceMath.Group(invoice.Rows.Where(r => r.SourceRowId is not null).Select(r => (r.VatKind, r.VatRate, r.Amount - credited.GetValueOrDefault(r.Id))), invoice.PricesIncludeVat).Sum(v => v.Gross);
+            : Gross(invoice, invoice.Rows.Where(r => r.SourceRowId is not null), credited);
+
+    /// <summary>
+    /// What the invoice covers, by the payment of the other app's record. The cents that rounding each payment alone would
+    /// add or lose are in the last one, so that the covers are always as much as the invoice.
+    /// </summary>
+    internal static List<(string? Item, decimal Amount)> Covers(Invoice invoice, IReadOnlyDictionary<int, decimal> credited)
+    {
+        var parts = invoice.Rows.Where(r => r.SourceRowId is not null).GroupBy(r => Payment(invoice.Source.Id!, r.SourceRowId!))
+            .Select(g => (Item: g.Key, Amount: Gross(invoice, g, credited))).OrderBy(p => p.Item, StringComparer.Ordinal).ToList();
+        if (parts.FindLastIndex(p => p.Amount > 0m) is >= 0 and var last)
+        {
+            parts[last] = (parts[last].Item, parts[last].Amount + Covered(invoice, credited) - parts.Sum(p => p.Amount));
+        }
+        return parts;
+    }
+
+    /// <summary>
+    /// The row's id when it is that of a payment in the other app's forecast: the record's own id, or the record's id and
+    /// what tells its payments apart, such as contract:17:2027-02-01. The row of a quotation is not a payment.
+    /// </summary>
+    private static string? Payment(string source, string row) =>
+        row == source || row.StartsWith(source + ":", StringComparison.Ordinal) ? row : null;
+
+    private static decimal Gross(Invoice invoice, IEnumerable<InvoiceRow> rows, IReadOnlyDictionary<int, decimal> credited) =>
+        InvoiceMath.Group(rows.Select(r => (r.VatKind, r.VatRate, r.Amount - credited.GetValueOrDefault(r.Id))), invoice.PricesIncludeVat).Sum(v => v.Gross);
 
     /// <summary>
     /// The entries of Timesheet that are on a draft or an issued invoice, by the day of the work. Freed entries are not there,

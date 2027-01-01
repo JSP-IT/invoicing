@@ -139,17 +139,21 @@ public static partial class InvoiceDrafts
         }
     }
 
-    /// <summary>The rows of the same source that are on a draft or an issued invoice and have not been credited in full.</summary>
     private static async Task<List<(string SourceRowId, Invoice Invoice)>> TakenAsync(InvoicingDbContext db, Invoice draft, CancellationToken ct)
     {
-        var (app, id) = (draft.Source.App, draft.Source.Id);
-        var wanted = draft.Rows.Select(r => r.SourceRowId!).ToList();
+        var wanted = draft.Rows.Select(r => r.SourceRowId!).ToHashSet(StringComparer.Ordinal);
+        return [.. (await InvoicedRowsAsync(db, draft.Source.App!, draft.Source.Id!, ct)).Where(r => wanted.Contains(r.SourceRowId))];
+    }
+
+    /// <summary>The rows of a record of another app that are on a draft or an issued invoice and have not been credited in full.</summary>
+    internal static async Task<List<(string SourceRowId, Invoice Invoice)>> InvoicedRowsAsync(InvoicingDbContext db, string app, string id, CancellationToken ct)
+    {
         var invoices = await db.Invoices.AsNoTracking().Include(i => i.Rows).Where(i => !i.IsDemo && i.Kind == InvoiceKind.Invoice && i.Settlement != Settlement.Credited && i.Source.App == app && i.Source.Id == id).ToListAsync(ct);
         var numbers = invoices.Select(i => i.Id).ToList();
         var credited = InvoiceService.CreditedRows(await db.Invoices.AsNoTracking().Include(i => i.Rows).Where(i => i.CreditsId != null && numbers.Contains(i.CreditsId.Value)).ToListAsync(ct));
         return [.. from invoice in invoices
                    from row in invoice.Rows
-                   where row.SourceRowId is not null && wanted.Contains(row.SourceRowId) && !(credited.TryGetValue(row.Id, out var gone) && gone == row.Amount)
+                   where row.SourceRowId is not null && !(credited.TryGetValue(row.Id, out var gone) && gone == row.Amount)
                    select (row.SourceRowId!, invoice)];
     }
 

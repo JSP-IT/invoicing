@@ -203,6 +203,8 @@ other apps that are in Business Suite 0.20.0 or later.
 | Business Suite | Example data, export and import, both ways | The organisation's records as one file, for administrators | The same |
 | Business Suite | Bell and messages, to this app | What the dashboard shows in every app | `SUITE_URL` |
 | Quotation Calculator | Invoice draft of an accepted quotation, to this app | The chosen rows, the customer, the project and a link | Its setting `SUITE_INVOICE_DRAFT_URL`, the role *Editor* here |
+| Contract Reminder | Invoice draft of the payments of a contract, to this app | One row for each chosen payment, the customer and a link | Its setting `SUITE_INVOICE_DRAFT_URL`, the role *Editor* here |
+| Contract Reminder | Which payments of a contract are on an invoice, from this app | The invoice's number, title, status and a link. No amounts | A role here |
 | Customer Management, Quotation Calculator, Contract Reminder | Customers, to this app | Name, business ID, contact and billing details, payment term and a link | `SUITE_DIRECTORY_URL`, a role in the app |
 | Price List Builder | Items, to this app | Name, unit, price and VAT rate | `SUITE_CATALOG_URL`, a role in Price List Builder |
 | Timesheet | Approved billable hours, to this app | Day, length, description, the person's name, project and customer. No prices | `SUITE_BILLABLE_TIME_URL`, the role of supervisor or administrator in Timesheet |
@@ -226,6 +228,11 @@ details*, and the next invoices start from them.
 
 **Example of the quotation**: a person makes an invoice draft of the first rows of an accepted quotation in Quotation Calculator,
 and finishes it here. If they later choose a row that is on an invoice already, they are told so and decide what to do.
+
+**Example of a contract**: a maintenance contract of 400 euros a month is in Contract Reminder. At the end of February a person
+chooses February there, and a draft with that month is here to be checked and issued. Contract Reminder shows the invoice beside
+February, and the forecast of Cashflow Planner takes the invoice in the place of that month. If the draft is deleted or the invoice is
+credited in full, February can be chosen again.
 
 ### Business Suite
 

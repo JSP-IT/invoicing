@@ -104,6 +104,7 @@ public sealed class SuiteInvoiceTests : IAsyncLifetime
             ("GET", "/api/suite/customer-records?customer=customer:12&refs=invoicing/customer:1", 200, 200, 200),
             ("GET", "/api/suite/cashflow?from=2027-02-01&to=2027-02-28", 200, 200, 200),
             ("GET", "/api/suite/invoiced-time?from=2027-02-01&to=2027-02-28", 200, 200, 200),
+            ("GET", "/api/suite/source-invoices?app=contract-reminder&id=contract:17", 200, 200, 200),
             // An empty body is refused only after the role.
             ("POST", "/api/suite/invoice-drafts", 403, 400, 400),
             ("GET", "/api/suite/demo", 200, 200, 200),
@@ -219,6 +220,74 @@ public sealed class SuiteInvoiceTests : IAsyncLifetime
         Assert.Equal(("invoice:2", "1001 Club room renovation", "issued"), ((string?)taken["existing"]![0]!["id"], (string?)taken["existing"]![0]!["title"], (string?)taken["existing"]![0]!["status"]));
         await Invoices.CreditAsync(eero, 2, [new(rows[1].Id, 1m)], "Mistake", false);
         Assert.Equal(HttpStatusCode.Created, (await PostAsync(priced.DeepClone())).Response.StatusCode);
+    }
+
+    /// <summary>A draft of two months of a contract, 1000.00 and 200.10 without VAT, whose rows have the ids of its payments.</summary>
+    private static JsonNode Contract(Action<JsonNode>? change = null) => Draft(d =>
+    {
+        d["source"] = new JsonObject { ["app"] = "contract-reminder", ["id"] = "contract:17", ["title"] = "Maintenance", ["url"] = "https://contracts.example.com/contracts/17" };
+        foreach (var (row, id, price) in new[] { (d["rows"]![0]!, "contract:17:2027-02-01", "1000.00"), (d["rows"]![1]!, "contract:17:2027-03-01", "200.10") })
+        {
+            (row["id"], row["quantity"], row["unitPrice"], row["discountPercent"], row["vatRate"]) = (id, "1", price, "0", "25.5");
+        }
+        change?.Invoke(d);
+    });
+
+    private async Task<string> SourceAsync(string id = "contract:17", string app = "contract-reminder", string language = "en") =>
+        JsonNode.Parse(await GetAsync($"/api/suite/source-invoices?app={app}&id={id}", language: language))!["items"]!.ToJsonString();
+
+    [Fact]
+    public async Task The_invoices_of_a_contract_tell_which_months_are_on_them()
+    {
+        Assert.Equal("""{"contract":1,"app":"invoicing","name":"Invoicing","more":false,"items":[]}""", await GetAsync("/api/suite/source-invoices?app=contract-reminder&id=contract:17"));
+        await PostAsync(Contract());
+        const string drafts = """[{"row":"contract:17:2027-02-01","status":"draft","invoice":{"id":"invoice:1","title":"Club room renovation","url":"http://invoicing.example.test/invoices/1"}},{"row":"contract:17:2027-03-01","status":"draft","invoice":{"id":"invoice:1","title":"Club room renovation","url":"http://invoicing.example.test/invoices/1"}}]""";
+        Assert.Equal(drafts, await SourceAsync());
+        // Only the record that was asked about.
+        Assert.Equal(("[]", "[]", "[]"), (await SourceAsync("contract:1"), await SourceAsync("contract:170"), await SourceAsync(app: "quotation-calculator")));
+        // A deleted draft frees the months, and so does a credit of the whole row.
+        await Invoices.DeleteDraftAsync(eero, 1, 1);
+        Assert.Equal("[]", await SourceAsync());
+        await PostAsync(Contract());
+        await Invoices.IssueAsync(eero, 2, 1);
+        Assert.Contains("\"status\":\"issued\",\"invoice\":{\"id\":\"invoice:2\",\"title\":\"1001 Club room renovation\"", await SourceAsync(), StringComparison.Ordinal);
+        var rows = (await Invoices.GetAsync(eero, 2)).Invoice.Rows.OrderBy(r => r.Position).ToList();
+        await Invoices.CreditAsync(eero, 2, [new(rows[0].Id, 1000m), new(rows[1].Id, 0.10m)], "Mistake", false);
+        var left = JsonNode.Parse(await SourceAsync())!.AsArray();
+        Assert.Equal("contract:17:2027-03-01", (string?)Assert.Single(left)!["row"]);
+        foreach (var query in new[] { "", "?app=contract-reminder", "?id=contract:17", "?app=Contract&id=contract:17", "?app=contract-reminder&id=a%20b" })
+        {
+            Assert.Equal((query, HttpStatusCode.BadRequest), (query, (await SendAsync(HttpMethod.Get, "/api/suite/source-invoices" + query, "viewer")).StatusCode));
+        }
+    }
+
+    [Fact]
+    public async Task The_forecast_tells_which_month_of_a_contract_an_invoice_is_for()
+    {
+        async Task<List<string>> CoversAsync() => [.. JsonNode.Parse(await GetAsync("/api/suite/cashflow?from=2027-02-01&to=2027-03-31"))!["covers"]!.AsArray()
+            .Select(c => $"{c!["source"]} {c["item"]} {c["amount"]}")];
+        // Rounding each month alone would give 251.13 for the second one, and the invoice has the same total.
+        await PostAsync(Contract());
+        await Invoices.IssueAsync(eero, 1, 1);
+        var invoice = (await Invoices.GetAsync(eero, 1)).Invoice;
+        var covers = await CoversAsync();
+        Assert.Equal(["contract:17 contract:17:2027-02-01 1255.00", "contract:17 contract:17:2027-03-01 251.13"], covers);
+        Assert.Equal(1255.00m + 251.13m, invoice.GrossTotal);
+        // A credited month leaves its own cover only.
+        var rows = invoice.Rows.OrderBy(r => r.Position).ToList();
+        await Invoices.CreditAsync(eero, 1, [new(rows[1].Id, 200.10m)], "Mistake", false);
+        Assert.Equal(["contract:17 contract:17:2027-02-01 1255.00"], await CoversAsync());
+
+        // A payment that comes only once has the id of the contract itself. The row of a quotation is not a payment.
+        await PostAsync(Contract(d =>
+        {
+            d["source"]!["id"] = "contract:18";
+            d["rows"]!.AsArray().RemoveAt(1);
+            d["rows"]![0]!["id"] = "contract:18";
+        }));
+        await Invoices.IssueAsync(eero, 3, 1);
+        await IssuedAsync();
+        Assert.Equal(["contract:17 contract:17:2027-02-01 1255.00", "contract:18 contract:18 1255.00", "quote:42  1992.94"], await CoversAsync());
     }
 
     [Fact]
