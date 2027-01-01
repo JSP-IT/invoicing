@@ -23,6 +23,7 @@ They exist only when [single sign-on](../README.md#single-sign-on) is on and ans
 | `GET /api/suite/customer-records` | any | The invoices of a customer, for Customer Management |
 | `GET /api/suite/cashflow` | any | Expected payments, for Cashflow Planner |
 | `GET /api/suite/invoiced-time` | any | The time entries that are on an invoice, for Timesheet |
+| `GET /api/suite/source-invoices` | any | The rows of a record of another app that are on an invoice, for Contract Reminder |
 | `GET /api/suite/demo` | any | Whether there is example data, and the address of the invoice of the club room renovation |
 | `POST /api/suite/demo`, `DELETE /api/suite/demo` | admin | Adds or removes example data |
 | `PUT /api/suite/demo/links` | admin | Links the example data to that of the other apps |
@@ -218,8 +219,11 @@ newest. `total` counts all, also those over the limit.
 - **`covers`** tells how much of a record of another app is on issued invoices, with VAT and less the credits, so that the
   same income is not counted twice. It is there whatever the period is, and also after the invoice has been paid. Only rows
   that came from the record count. A draft, a wholly credited invoice and example data cover nothing.
-- A cover's `date` is the due date of the invoice, and `title` its number and customer. `item`, one payment of a repeating
-  contract, is not given: no app tells it with a draft.
+- A cover's `date` is the due date of the invoice, and `title` its number and customer.
+- `item` is one payment of a repeating record, such as `contract:17:2027-02-01`. It is given when the `rows[].id` of the draft was the
+  id of the payment: the same as `source.id`, or `source.id`, a colon and something more. An invoice for several payments has a cover
+  for each, and together they are as much as the invoice. Other rows of the record, such as those of a quotation, have a cover
+  without `item`.
 - An item has no `origin`. By the contract a cover also reaches records whose `origin` is the covered record, so an invoice
   that named its quotation there could be covered by itself.
 - At most 2000 of both.
@@ -251,6 +255,32 @@ newest. `total` counts all, also those over the limit.
   period and do not take the missing entries as not invoiced.
 - The `title` is the number and the customer. There are no amounts, descriptions or names of people: the name is left out for a
   private person, and for a customer who is neither in the register nor has a business ID. A draft without a name is `Draft: #31`.
+
+## Invoices of a record of another app
+
+`GET /api/suite/source-invoices?app=contract-reminder&id=contract:17`, the `source` that the drafts were made with:
+
+```json
+{
+  "contract": 1,
+  "app": "invoicing",
+  "name": "Invoicing",
+  "more": false,
+  "items": [
+    {
+      "row": "contract:17:2027-02-01", "status": "issued",
+      "invoice": { "id": "invoice:31", "title": "1031 Maintenance", "url": "https://invoices.example.com/invoices/31" }
+    }
+  ]
+}
+```
+
+- **`items`** has the rows of the record that are on an invoice now, the newest invoice first. `row` is the `rows[].id` that the other
+  app gave, and `status` is that of the invoice: `draft`, `issued`, `partially_paid`, `overdue` or `paid`.
+- A row whose draft was deleted or that has been credited in full is not there, and can be sent again. A row that was sent again
+  on purpose with `repeat` is there once for each invoice.
+- Example invoices are not there. There are no amounts and no details of the customer.
+- At most 2000 rows; `more` is `true` when there were more. Without an `app` and an `id` of a right form the answer is `400`.
 
 ## Example data
 
