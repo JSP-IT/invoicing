@@ -7,7 +7,7 @@
 ![Blazor](https://img.shields.io/badge/Blazor-Server-512bd4)
 ![SQLite or PostgreSQL](https://img.shields.io/badge/SQLite%20or%20PostgreSQL-003b57)
 
-> **Status: v0.1.0**, the first version. It is a part of
+> **Status: v0.2.0.** It is a part of
 > [Business Suite](https://github.com/JSP-IT/jsp-business-suite), and it also works on its own, as described below.
 
 In the user interface the application is called *Invoicing*, and *Laskutus* in Finnish. A self-hosted application for
@@ -65,8 +65,8 @@ program, and it does not keep the books or make a VAT return. It is made for Fin
 | **PDF** (an example invoice, so it cannot be paid) | **Credit note** |
 | ![The same invoice in the dark theme](docs/screenshots/invoice-dark.png) | ![The seller, the numbering and the VAT rates](docs/screenshots/settings.png) |
 | **Dark theme** | **Settings** (administrators) |
-| <img src="docs/screenshots/invoices-phone.png" alt="The list of invoices on a phone" width="300"> | |
-| **Phone** | |
+| <img src="docs/screenshots/invoices-phone.png" alt="The list of invoices on a phone" width="300"> | ![A draft tells which details of its customer have changed, with a button to take them](docs/screenshots/customer-changed.png) |
+| **Phone** | **The customer's details have changed** in Customer Management |
 
 <details>
 <summary>Kuvat suomeksi (in Finnish)</summary>
@@ -81,6 +81,8 @@ program, and it does not keep the books or make a VAT return. It is made for Fin
 | **Hyvityslasku** | **Asetukset** (ylläpitäjät) |
 | ![Sama lasku tummalla teemalla](docs/screenshots/fi/invoice-dark.png) | <img src="docs/screenshots/fi/invoices-phone.png" alt="Laskut puhelimella" width="300"> |
 | **Tumma teema** | **Puhelin** |
+| ![Luonnos kertoo, mitkä asiakkaan tiedot ovat muuttuneet, ja painikkeella ne voi ottaa käyttöön](docs/screenshots/fi/customer-changed.png) | |
+| **Asiakkaan tiedot ovat muuttuneet** Asiakkuudenhallinnassa | |
 
 </details>
 

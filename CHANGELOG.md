@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
 ### Added
 
 - **Timesheet** can ask which hours are on a draft or an issued invoice, and show what has not been invoiced yet.
@@ -43,5 +45,6 @@ The first version.
 - **Isolated mode** without any outbound connections.
 - SQLite and PostgreSQL, Finnish and English, light and dark theme.
 
-[Unreleased]: https://github.com/JSP-IT/invoicing/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/JSP-IT/invoicing/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/JSP-IT/invoicing/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/JSP-IT/invoicing/releases/tag/v0.1.0
