@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-01
+
 ### Added
 
 - **Contract Reminder** can make an invoice draft of the payments of a contract, such as its months. `GET /api/suite/source-invoices`
@@ -58,6 +60,7 @@ The first version.
 - **Isolated mode** without any outbound connections.
 - SQLite and PostgreSQL, Finnish and English, light and dark theme.
 
-[Unreleased]: https://github.com/JSP-IT/invoicing/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/JSP-IT/invoicing/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/JSP-IT/invoicing/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/JSP-IT/invoicing/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/JSP-IT/invoicing/releases/tag/v0.1.0

@@ -7,7 +7,7 @@
 ![Blazor](https://img.shields.io/badge/Blazor-Server-512bd4)
 ![SQLite or PostgreSQL](https://img.shields.io/badge/SQLite%20or%20PostgreSQL-003b57)
 
-> **Status: v0.2.0.** It is a part of
+> **Status: v0.3.0.** It is a part of
 > [Business Suite](https://github.com/JSP-IT/jsp-business-suite), and it also works on its own, as described below.
 
 In the user interface the application is called *Invoicing*, and *Laskutus* in Finnish. A self-hosted application for
