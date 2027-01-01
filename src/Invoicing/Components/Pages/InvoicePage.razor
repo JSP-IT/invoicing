@@ -213,7 +213,7 @@
                 @Fact("invoice.date", Date(Invoice.IssueDate))
                 @if (Invoice.Kind == InvoiceKind.Invoice)
                 {
-                    @Fact("invoice.due", Date(Invoice.DueDate) ?? T["invoice.term_days", Invoice.PaymentTermDays])
+                    @Fact("invoice.due", Date(Invoice.DueDate) ?? T[Invoice.PaymentTermDays == 1 ? "invoice.term_days_one" : "invoice.term_days", Invoice.PaymentTermDays])
                 }
                 @Fact("invoice.delivery", Invoice.DeliveryStart is { } start ? $"{Formats.Date(start)} – {Date(Invoice.DeliveryDate)}" : Date(Invoice.DeliveryDate))
                 @Fact("invoice.reference_number", Invoice.ReferenceNumber is { } reference ? BankReference.Format(reference) : null)
