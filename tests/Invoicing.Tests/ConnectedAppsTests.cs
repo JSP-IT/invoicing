@@ -322,7 +322,7 @@ public sealed class ConnectedAppsTests : IAsyncLifetime
         var client = await alone.SignInAsync(user);
         var form = await client.GetStringAsync("/invoices/new");
         Assert.All(new[] { "p-find", "m-find", "add-hours", "add-catalog" }, part => Assert.DoesNotContain(part, form, StringComparison.Ordinal));
-        foreach (var url in new[] { "/api/suite/summary", "/api/suite/project-invoices?ids=project:5", "/api/suite/cashflow?from=2027-01-01&to=2027-01-31", "/api/suite/export" })
+        foreach (var url in new[] { "/api/suite/summary", "/api/suite/project-invoices?ids=project:5", "/api/suite/cashflow?from=2027-01-01&to=2027-01-31", "/api/suite/invoiced-time?from=2027-01-01&to=2027-01-31", "/api/suite/export" })
         {
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(url)).StatusCode);
         }

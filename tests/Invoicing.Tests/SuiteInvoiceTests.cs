@@ -103,6 +103,7 @@ public sealed class SuiteInvoiceTests : IAsyncLifetime
             ("GET", "/api/suite/project-invoices?ids=project:5", 200, 200, 200),
             ("GET", "/api/suite/customer-records?customer=customer:12&refs=invoicing/customer:1", 200, 200, 200),
             ("GET", "/api/suite/cashflow?from=2027-02-01&to=2027-02-28", 200, 200, 200),
+            ("GET", "/api/suite/invoiced-time?from=2027-02-01&to=2027-02-28", 200, 200, 200),
             // An empty body is refused only after the role.
             ("POST", "/api/suite/invoice-drafts", 403, 400, 400),
             ("GET", "/api/suite/demo", 200, 200, 200),
@@ -412,6 +413,116 @@ public sealed class SuiteInvoiceTests : IAsyncLifetime
             Assert.Equal("validation", (string?)(await DemoAsync(HttpMethod.Put, body, expected: HttpStatusCode.BadRequest))["error"]);
         }
         await DemoAsync(HttpMethod.Put, new JsonObject { ["links"] = Many(100) });
+    }
+
+    /// <summary>A form whose every row has hours of Timesheet: the entry, its version and the day of the work.</summary>
+    private static InvoiceForm WithHours(params (string Entry, int Version, DateOnly Day)[] rows)
+    {
+        var form = Form([.. rows.Select(_ => 62m)]);
+        foreach (var (row, (entry, version, day)) in form.Rows.Zip(rows))
+        {
+            row.Hours = [new() { App = "timesheet", EntryId = entry, EntryVersion = version, Date = day, Minutes = 60 }];
+        }
+        return form;
+    }
+
+    private async Task<string[]> EntriesAsync(string from = "2027-01-01", string to = "2027-01-31") =>
+        [.. JsonNode.Parse(await GetAsync($"/api/suite/invoiced-time?from={from}&to={to}"))!["items"]!.AsArray().Select(i => $"{i!["entry"]} {i["status"]} {i["invoice"]!["id"]}")];
+
+    [Fact]
+    public async Task The_invoiced_hours_have_exactly_the_fields_of_the_contract()
+    {
+        // The invoice was made later than the work, and the days of the work count.
+        var issued = await Invoices.SaveDraftAsync(eero, null, 0, WithHours(("entry:b", 3, new(2027, 1, 12)), ("entry:a", 1, new(2027, 1, 1)), ("entry:feb", 1, new(2027, 2, 1))));
+        await Invoices.IssueAsync(eero, issued, 1, new(null, Unchecked: true));
+        var other = WithHours(("entry:c", 2, new(2027, 1, 31)), ("entry:dec", 1, new(2026, 12, 31)), ("entry:x", 1, new(2027, 1, 5)));
+        other.Rows[2].Hours[0].App = "another-app";
+        await Invoices.SaveDraftAsync(eero, null, 0, other);
+
+        Assert.Equal("""{"contract":1,"app":"invoicing","name":"Laskutus","more":false,"items":[{"entry":"entry:a","version":1,"status":"issued","invoice":{"id":"invoice:1","title":"1001 Acme Oy","url":"http://invoicing.example.test/invoices/1"}},{"entry":"entry:b","version":3,"status":"issued","invoice":{"id":"invoice:1","title":"1001 Acme Oy","url":"http://invoicing.example.test/invoices/1"}},{"entry":"entry:c","version":2,"status":"draft","invoice":{"id":"invoice:2","title":"Acme Oy","url":"http://invoicing.example.test/invoices/2"}}]}""",
+            await GetAsync("/api/suite/invoiced-time?from=2027-01-01&to=2027-01-31", language: "fi"));
+    }
+
+    [Fact]
+    public async Task Hours_that_were_freed_are_not_invoiced()
+    {
+        var day = new DateOnly(2027, 1, 11);
+        var draft = await Invoices.SaveDraftAsync(eero, null, 0, WithHours(("entry:draft", 1, day)));
+        var invoice = await Invoices.SaveDraftAsync(eero, null, 0, WithHours(("entry:kept", 1, day), ("entry:freed", 1, day)));
+        await Invoices.IssueAsync(eero, invoice, 1, new(null, Unchecked: true));
+        Assert.Equal(["entry:draft draft invoice:1", "entry:kept issued invoice:2", "entry:freed issued invoice:2"], await EntriesAsync());
+
+        await Invoices.DeleteDraftAsync(eero, draft, 1);
+        var rows = (await Invoices.GetAsync(eero, invoice)).Invoice.Rows.OrderBy(r => r.Position).ToList();
+        // A credit note frees the hours only when the person chose so.
+        await Invoices.CreditAsync(eero, invoice, [new(rows[0].Id, 62m)], "Mistake", freeHours: false);
+        await Invoices.CreditAsync(eero, invoice, [new(rows[1].Id, 62m)], "Mistake", freeHours: true);
+        Assert.Equal(["entry:kept issued invoice:2"], await EntriesAsync());
+
+        // Freed hours can be on a new draft, and then they are told once.
+        var again = await Invoices.SaveDraftAsync(eero, null, 0, WithHours(("entry:freed", 2, day)));
+        Assert.Equal(["entry:kept issued invoice:2", $"entry:freed draft invoice:{again}"], await EntriesAsync());
+    }
+
+    [Fact]
+    public async Task Invoiced_hours_tell_no_names_of_people_and_nothing_of_example_invoices()
+    {
+        var customers = app.Services.GetRequiredService<CustomerService>();
+        var person = await customers.SaveAsync(eero, new() { Name = "Matti Example", IsPerson = true });
+        var day = new DateOnly(2027, 1, 11);
+        var form = WithHours(("entry:person", 1, day));
+        form.Take(await customers.GetAsync(eero, person));
+        await Invoices.SaveDraftAsync(eero, null, 0, form);
+        // Typed by hand, without a business ID that would tell that it is an organisation.
+        form = WithHours(("entry:typed", 1, day));
+        form.Buyer = new() { Name = "Maija Example" };
+        await Invoices.SaveDraftAsync(eero, null, 0, form);
+        await SendAsync(HttpMethod.Post, "/api/suite/demo", "admin");
+        await using (var db = await app.DbAsync())
+        {
+            var example = await db.Invoices.SingleAsync(i => i.IsDemo && i.Status == InvoiceStatus.Draft);
+            form = InvoiceForm.Of((await Invoices.GetAsync(eero, example.Id)).Invoice);
+            form.Rows.Add(WithHours(("entry:example", 1, day)).Rows[0]);
+            await Invoices.SaveDraftAsync(eero, example.Id, example.Version, form);
+        }
+
+        var answer = await GetAsync("/api/suite/invoiced-time?from=2027-01-01&to=2027-01-31");
+        Assert.Equal(["Draft: #1", "Draft: #2"], JsonNode.Parse(answer)!["items"]!.AsArray().Select(i => (string?)i!["invoice"]!["title"]));
+        Assert.DoesNotContain("Example", answer, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task At_most_five_thousand_invoiced_hours_are_told_at_a_time()
+    {
+        var id = await Invoices.SaveDraftAsync(eero, null, 0, WithHours(("entry:last", 1, new(2027, 1, 31))));
+        await using var db = await app.DbAsync();
+        var row = await db.Invoices.Where(i => i.Id == id).SelectMany(i => i.Rows).SingleAsync();
+        row.Hours.AddRange(Enumerable.Range(1, SuiteRecords.MaxInvoicedEntries).Select(n => new HourClaim { App = "timesheet", EntryId = $"entry:{n}", EntryVersion = 1, Date = new(2027, 1, 1 + (n % 30)), Minutes = 1 }));
+        await db.SaveChangesAsync();
+
+        async Task<(bool More, int Count, bool HasLast)> AskAsync(string from)
+        {
+            var answer = JsonNode.Parse(await GetAsync($"/api/suite/invoiced-time?from={from}&to=2027-01-31"))!;
+            var items = answer["items"]!.AsArray();
+            return ((bool)answer["more"]!, items.Count, items.Any(i => (string?)i!["entry"] == "entry:last"));
+        }
+        // What is left out is of the last days.
+        Assert.Equal((true, 5000, false), await AskAsync("2027-01-01"));
+        Assert.Equal((false, 167, true), await AskAsync("2027-01-30"));
+    }
+
+    [Fact]
+    public async Task The_period_of_invoiced_hours_is_at_most_366_days()
+    {
+        Assert.Empty(await EntriesAsync("2027-01-01", "2027-01-01"));
+        // Both days are included.
+        Assert.Empty(await EntriesAsync("2028-01-01", "2028-12-31"));
+        foreach (var query in new[] { "", "?from=2027-01-01", "?to=2027-01-01", "?from=1.1.2027&to=2027-01-31", "?from=2027-02-01&to=2027-02-30", "?from=2027-01-02&to=2027-01-01", "?from=2027-01-01&to=2028-01-02" })
+        {
+            var refused = await SendAsync(HttpMethod.Get, "/api/suite/invoiced-time" + query, "viewer");
+            Assert.Equal((query, HttpStatusCode.BadRequest), (query, refused.StatusCode));
+            await SingleSignOnTests.ProblemAsync(refused, "validation");
+        }
     }
 
     [Fact]

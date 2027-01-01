@@ -22,6 +22,7 @@ They exist only when [single sign-on](../README.md#single-sign-on) is on and ans
 | `GET /api/suite/project-invoices` | any | Sums of the invoices of projects, for Project Management |
 | `GET /api/suite/customer-records` | any | The invoices of a customer, for Customer Management |
 | `GET /api/suite/cashflow` | any | Expected payments, for Cashflow Planner |
+| `GET /api/suite/invoiced-time` | any | The time entries that are on an invoice, for Timesheet |
 | `GET /api/suite/demo` | any | Whether there is example data, and the address of the invoice of the club room renovation |
 | `POST /api/suite/demo`, `DELETE /api/suite/demo` | admin | Adds or removes example data |
 | `PUT /api/suite/demo/links` | admin | Links the example data to that of the other apps |
@@ -223,6 +224,34 @@ newest. `total` counts all, also those over the limit.
   that named its quotation there could be covered by itself.
 - At most 2000 of both.
 
+## Invoiced hours
+
+`GET /api/suite/invoiced-time?from=2027-01-01&to=2027-01-31`, the days of the work with both included, at most 366 days:
+
+```json
+{
+  "contract": 1,
+  "app": "invoicing",
+  "name": "Invoicing",
+  "more": false,
+  "items": [
+    {
+      "entry": "entry:9b0c1b1e-3d55-4a57-9a35-2f6a6a4f1f10", "version": 3, "status": "issued",
+      "invoice": { "id": "invoice:31", "title": "1031 Asunto Oy Koivurinne", "url": "https://invoices.example.com/invoices/31" }
+    }
+  ]
+}
+```
+
+- **`items`** has the entries of Timesheet that are on an invoice now, by day, and each only once. `version` is the entry's version
+  when it was taken. `status` is `draft` or `issued`, also when the invoice has been paid or credited.
+- An entry that was freed, by deleting the draft or by a credit note with that choice, is not there. Entries on example invoices are
+  not there either.
+- At most 5000 entries, about 1.5 MB. `more` is `true` when there were more: the later days are then missing, so ask for a shorter
+  period and do not take the missing entries as not invoiced.
+- The `title` is the number and the customer. There are no amounts, descriptions or names of people: the name is left out for a
+  private person, and for a customer who is neither in the register nor has a business ID. A draft without a name is `Draft: #31`.
+
 ## Example data
 
 `POST /api/suite/demo?tz=Europe/Helsinki` adds three fictitious customers with an overdue, a due, a partly paid, a partly
@@ -230,8 +259,8 @@ credited and a paid invoice and a draft, in the language of the request, and rep
 Only marked rows are removed.
 
 Example invoices never take a number of the real series: they are `DEMO-1`, `DEMO-2` and so on (`ESIM-1` in Finnish), and
-their PDF says that they are not real. They are not in the reports, the CSV files, the export, or the sums of projects. The
-numbers of the dashboard and the expected payments have them, so that there is something to see.
+their PDF says that they are not real. They are not in the reports, the CSV files, the export, the sums of projects,
+or the invoiced hours. The numbers of the dashboard and the expected payments have them, so that there is something to see.
 
 The seller and the customers are those of the example company that the suite's apps share. The draft is for the first part of
 the club room renovation (*Kerhohuoneen remontti*): the materials of the example quotation in Quotation Calculator. Every
