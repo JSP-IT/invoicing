@@ -184,15 +184,16 @@ public sealed partial class BrowserTests
             await Shot(page, "journeys");
             await page.ClickAsync("#j-add");
             await Expect(page.GetByText("Give the price of a kilometre.")).ToBeVisibleAsync();
-            await page.GetByLabel("Choose 03/02/2027").UncheckAsync();
+            await page.GetByLabel("Choose 3 Feb 2027").UncheckAsync();
             await page.FillAsync("#j-price", "0.90");
             await page.GetByRole(AriaRole.Button, new() { Name = "Add 1 journey, 12.5 km" }).ClickAsync();
             await Expect(page.Locator("#r-name-0")).ToHaveValueAsync("Journey Office – Customer");
             await Expect(page.Locator("#r-quantity-0")).ToHaveValueAsync("12.5");
             await Expect(page.Locator("#r-quantity-0")).Not.ToBeEditableAsync();
-            await Expect(page.Locator("#r-text-0")).ToHaveValueAsync("01/02/2027, Visit");
+            await Expect(page.Locator("#r-text-0")).ToHaveValueAsync("1 Feb 2027, Visit");
             await Expect(page.Locator("#invoice-form")).ToContainTextAsync("€11.25");
             await page.ClickAsync("#save");
+            await page.WaitForURLAsync(url => !url.EndsWith("/new", StringComparison.Ordinal));
             await Expect(page.GetByText("A journey from Mileage Tracker")).ToBeVisibleAsync();
             var invoice = new Uri(page.Url).AbsolutePath;
 
