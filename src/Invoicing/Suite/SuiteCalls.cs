@@ -95,10 +95,13 @@ public sealed partial class SuiteCalls(SuiteTokenStore tokens, IHttpClientFactor
         {
             return null;
         }
-        var lines = value.GetString()!.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Select(SuiteBarClient.Clean);
-        var text = string.Join('\n', lines).Trim();
+        var text = Lines(value.GetString()!);
         return text.Length <= max ? text : null;
     }
+
+    /// <summary>A text with one kind of line break, and without extra spaces and control characters.</summary>
+    internal static string Lines(string text) =>
+        string.Join('\n', text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Select(SuiteBarClient.Clean)).Trim();
 
     /// <summary>A decimal string with a dot and at most four decimals, or null. A JSON number is not accepted.</summary>
     internal static decimal? Number(JsonElement of, string name) =>

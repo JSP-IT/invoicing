@@ -204,6 +204,7 @@ other apps that are in Business Suite 0.20.0 or later.
 | Customer Management, Quotation Calculator, Contract Reminder | Customers, to this app | Name, business ID, contact and billing details, payment term and a link | `SUITE_DIRECTORY_URL`, a role in the app |
 | Price List Builder | Items, to this app | Name, unit, price and VAT rate | `SUITE_CATALOG_URL`, a role in Price List Builder |
 | Timesheet | Approved billable hours, to this app | Day, length, description, the person's name, project and customer. No prices | `SUITE_BILLABLE_TIME_URL`, the role of supervisor or administrator in Timesheet |
+| Timesheet | Hours that are on an invoice, from this app | Which entries are on a draft or an issued invoice, and the invoice's number, customer and link. No amounts, and no names of people | A Timesheet that asks for it: its setting `SUITE_INVOICED_TIME_URL`, a role here |
 | Project Management | Projects, to this app | Name, code, customer, hourly rate and a link | `SUITE_PROJECTS_URL`, a role in Project Management |
 | Project Management | Invoices of a project, from this app | Only sums | Its setting `SUITE_PROJECT_INVOICES_URL`, a role here |
 | Customer Management | Invoices of a customer, from this app | Number, title, status, date and a link | A role here |
@@ -212,6 +213,14 @@ other apps that are in Business Suite 0.20.0 or later.
 **Example of the hours**: an editor writes a draft, chooses *Add hours*, picks the approved hours of the project for January and
 gives the price of an hour. The hours become rows. Before the invoice is issued, Timesheet is asked whether they are still approved
 and unchanged. The same hours cannot be on two invoices.
+
+**When a customer has changed**: a draft keeps its own copy of the customer. When an editor opens a draft whose customer came from
+another app, the details are compared with that app. If they are no longer the same, or the customer has been merged into another, the
+draft shows the earlier and the current details, and the person takes the current ones into the form or keeps those of the draft.
+A detail that the other app does not have is not a difference, and the draft keeps its own. Nothing changes before the draft is
+saved, and a comparison that fails stops nothing. An issued invoice never changes and is not compared. The payment term is the
+invoice's own and is not compared. The customer on the page *Customers* does not change either: update it there with *Get the current
+details*, and the next invoices start from them.
 
 **Example of the quotation**: a person makes an invoice draft of the first rows of an accepted quotation in Quotation Calculator,
 and finishes it here. If they later choose a row that is on an invoice already, they are told so and decide what to do.

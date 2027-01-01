@@ -30,12 +30,23 @@ public sealed record CashflowCover(string By, string App, string Source, string 
 
 public sealed record CashflowResponse(int Contract, string App, string Name, string Currency, IReadOnlyList<CashflowItem> Items, IReadOnlyList<CashflowCover> Covers);
 
-/// <summary>What the other apps read about invoices (integration contract 1): a project's sums, a customer's invoices and the expected payments.</summary>
+public sealed record InvoiceLink(string Id, string Title, string Url);
+
+/// <summary>A time entry of Timesheet that is on an invoice, with the version that was taken. The status is "draft" or "issued".</summary>
+public sealed record InvoicedEntry(string Entry, int Version, string Status, InvoiceLink Invoice);
+
+public sealed record InvoicedTimeResponse(int Contract, string App, string Name, bool More, IReadOnlyList<InvoicedEntry> Items);
+
+/// <summary>
+/// What the other apps read about invoices (integration contract 1): a project's sums, a customer's invoices, the expected
+/// payments and the hours that are on an invoice.
+/// </summary>
 public static class SuiteRecords
 {
     public const string ProjectsPath = "/api/suite/project-invoices";
     public const string CustomerPath = "/api/suite/customer-records";
     public const string CashflowPath = "/api/suite/cashflow";
+    public const string InvoicedTimePath = "/api/suite/invoiced-time";
 
     /// <summary>The app that owns the customers' ids.</summary>
     public const string CustomerApp = "customer-management";
@@ -43,6 +54,9 @@ public static class SuiteRecords
     /// <summary>The longest range of the forecast, from the first day to the last.</summary>
     public const int MaxCashflowDays = 731;
     public const int MaxCashflowItems = 2000;
+
+    /// <summary>The most time entries in one answer.</summary>
+    public const int MaxInvoicedEntries = 5000;
     private const int DefaultRecords = 20;
     private const string OwnCustomers = SuiteSettings.App + "/customer:";
 
@@ -78,6 +92,12 @@ public static class SuiteRecords
                     ? Results.Json(await CashflowAsync(dbFactory, caller, suite, await clocks.TodayAsync(ct), first, last, ct))
                     : SuiteErrors.Problem(StatusCodes.Status400BadRequest, "invalid_range", caller.T("error.api_validation"),
                         $"from and to must be dates in the form YYYY-MM-DD, in this order and at most {MaxCashflowDays} days apart."))).AllowAnonymous();
+
+        app.MapGet(InvoicedTimePath, (HttpContext http, IDbContextFactory<InvoicingDbContext> dbFactory, SuiteSettings suite, string? from, string? to, CancellationToken ct) =>
+            SuiteApi.RunAsync(http, refusal: null, async caller =>
+                SuiteApi.TryGetDay(from, out var first) && SuiteApi.TryGetDay(to, out var last) && last >= first && last.DayNumber - first.DayNumber < SuiteTime.MaxDays
+                    ? Results.Json(await InvoicedTimeAsync(dbFactory, caller, suite, first, last, ct))
+                    : SuiteApi.Invalid(caller, $"from and to must be dates in the form YYYY-MM-DD, in this order and at most {SuiteTime.MaxDays} days with both included."))).AllowAnonymous();
     }
 
     private static async Task<ProjectInvoicesResponse> ProjectsAsync(IDbContextFactory<InvoicingDbContext> dbFactory, SuiteCaller caller, List<string> projects, CancellationToken ct)
@@ -172,6 +192,37 @@ public static class SuiteRecords
     internal static decimal Covered(Invoice invoice, IReadOnlyDictionary<int, decimal> credited) =>
         invoice.Rows.TrueForAll(r => r.SourceRowId is not null) ? invoice.GrossTotal - invoice.CreditedTotal
             : InvoiceMath.Group(invoice.Rows.Where(r => r.SourceRowId is not null).Select(r => (r.VatKind, r.VatRate, r.Amount - credited.GetValueOrDefault(r.Id))), invoice.PricesIncludeVat).Sum(v => v.Gross);
+
+    /// <summary>
+    /// The entries of Timesheet that are on a draft or an issued invoice, by the day of the work. Freed entries are not there,
+    /// and neither are those of example invoices, which invoice nobody's hours.
+    /// </summary>
+    private static async Task<InvoicedTimeResponse> InvoicedTimeAsync(IDbContextFactory<InvoicingDbContext> dbFactory, SuiteCaller caller, SuiteSettings suite, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var found = await db.HourClaims.AsNoTracking().Where(h => h.App == SuiteTime.App && h.ReleasedUtc == null && h.Date >= from && h.Date <= to)
+            .Join(db.Invoices.Where(i => !i.IsDemo), h => h.Row.InvoiceId, i => i.Id, (h, i) => new
+            {
+                h.Id,
+                h.EntryId,
+                h.EntryVersion,
+                h.Date,
+                InvoiceId = i.Id,
+                i.Status,
+                i.Number,
+                i.Buyer.Name,
+                // The answer has no names of people, and the register tells who is a private person.
+                IsNamed = i.Customer != null ? !i.Customer.IsPerson : i.Buyer.BusinessKey != null,
+            })
+            .OrderBy(h => h.Date).ThenBy(h => h.Id).Take(MaxInvoicedEntries + 1).ToListAsync(ct);
+        string Title(int id, string? number, string? name) => $"{number} {name}".Trim() is { Length: > 0 } title ? SuiteReader.Limit(title, 200)
+            : caller.T("invoice.draft_title", string.Create(CultureInfo.InvariantCulture, $"#{id}"));
+        return new(1, SuiteSettings.App, SuiteApps.Name(SuiteSettings.App, caller.Language), found.Count > MaxInvoicedEntries,
+        [
+            .. found.Take(MaxInvoicedEntries).Select(h => new InvoicedEntry(h.EntryId, h.EntryVersion, h.Status == InvoiceStatus.Draft ? "draft" : "issued",
+                new(SuiteIds.Invoice(h.InvoiceId), Title(h.InvoiceId, h.Number, h.IsNamed ? h.Name : null), InvoiceDrafts.Page(suite, h.InvoiceId)))),
+        ]);
+    }
 
     private static string Amount(decimal amount) => amount.ToString("0.00", CultureInfo.InvariantCulture);
 }

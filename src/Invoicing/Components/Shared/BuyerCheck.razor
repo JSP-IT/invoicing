@@ -1,0 +1,178 @@
+@inject SuiteDirectory Directory
+@implements IDisposable
+
+@* On a draft: compares the customer's details with those of the app that the customer came from. The page does not wait
+   for the answer, and nothing changes before the person takes the details and saves. Issued invoices never have this. *@
+@if (Directory.Enabled && Source.IsSet)
+{
+    var changes = now is not null && differed && outcome is null ? BuyerDetails.Changes(Buyer, now) : [];
+    <div class="stack-sm" id="buyer-check">
+        <div class="stack-sm" role="status" tabindex="-1" @ref="status">
+            @if (outcome is not null)
+            {
+                <p class="hint">@T[outcome]</p>
+                @if (outcome == Taken && InRegister)
+                {
+                    <p class="hint">@T["changes.register"]</p>
+                }
+            }
+            else if (problem is not null)
+            {
+                <p class="hint">@T[problem, AppName]</p>
+            }
+            else if (now is null)
+            {
+                <p class="hint">@T["changes.asking", AppName]</p>
+            }
+            else
+            {
+                @if (IsMerged)
+                {
+                    <p>@T["changes.merged", AppName, now.Name]</p>
+                }
+                <p class="@(changes.Count > 0 ? "" : "hint")">@T[changes.Count > 0 ? "changes.found" : "changes.same", AppName]</p>
+            }
+        </div>
+        @if (outcome is null && problem is not null)
+        {
+            <button type="button" class="btn btn-ghost btn-sm" @onclick="AskAgainAsync">@T["changes.ask_again"]</button>
+        }
+        else if (changes.Count > 0 || (outcome is null && IsMerged))
+        {
+            @if (changes.Count > 0)
+            {
+                <dl class="facts">
+                    @foreach (var change in changes)
+                    {
+                        <dt>@T[change.Label]</dt>
+                        <dd>
+                            <div class="pre muted">@T["changes.before", change.Before.Length > 0 ? change.Before : T["changes.empty"]]</div>
+                            <div class="pre">@T["changes.now", change.Now]</div>
+                        </dd>
+                    }
+                </dl>
+            }
+            <div class="form-actions">
+                @if (EditUrl is not null)
+                {
+                    <a class="btn btn-secondary btn-sm" href="@EditUrl">@T["changes.open"]</a>
+                }
+                else
+                {
+                    <button type="button" class="btn btn-secondary btn-sm" id="take-changes" @onclick="TakeAsync">@T["changes.take"]</button>
+                }
+                <button type="button" class="btn btn-ghost btn-sm" id="keep-draft" @onclick="() => End(Kept)">@T["changes.keep"]</button>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private const string Taken = "changes.taken";
+    private const string Kept = "changes.kept";
+
+    private readonly CancellationTokenSource gone = new();
+    private Buyer? compared;
+    private DirectoryCustomer? now;
+    private string? problem;
+    private string? outcome;
+    private bool differed;
+    private bool taking;
+    private bool focus;
+    private ElementReference status;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public Buyer Buyer { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public RecordRef Source { get; set; } = default!;
+
+    /// <summary>Whether the draft's customer is in this app's own register, which is never changed here.</summary>
+    [Parameter]
+    public bool InRegister { get; set; }
+
+    /// <summary>Fills in the form, on a page that has one.</summary>
+    [Parameter]
+    public EventCallback<DirectoryCustomer> OnTake { get; set; }
+
+    /// <summary>The form of the draft, on a page that only shows it.</summary>
+    [Parameter]
+    public string? EditUrl { get; set; }
+
+    private string AppName => SuiteApps.Name(Source.App!, Text.CurrentLanguage);
+
+    private bool IsMerged => now is not null && now.Id != Source.Id;
+
+    /// <summary>Asks when the page is connected, and again only when another customer is chosen: typing keeps the same details object.</summary>
+    protected override Task OnParametersSetAsync()
+    {
+        if (taking)
+        {
+            (taking, compared) = (false, Buyer);
+        }
+        return RendererInfo.IsInteractive && Directory.Enabled && Source.IsSet && compared != Buyer ? CompareAsync() : Task.CompletedTask;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focus)
+        {
+            // The button that was pressed is gone.
+            focus = false;
+            await status.FocusAsync();
+        }
+    }
+
+    private async Task CompareAsync()
+    {
+        var question = compared = Buyer;
+        (now, problem, outcome) = (null, null, null);
+        try
+        {
+            var (found, missing) = await Directory.LookupAsync((await AuthState).User, Source.App!, Source.Id!, Text.CurrentLanguage, gone.Token);
+            if (compared != question)
+            {
+                return;
+            }
+            // What the person types after this is on purpose, and is not told as a change.
+            (now, differed) = (found, found is not null && BuyerDetails.Changes(Buyer, found).Count > 0);
+            problem = found is not null ? null : missing switch
+            {
+                "directory.sign_in" => "changes.sign_in",
+                "directory.no_access" => "changes.no_access",
+                "directory.no_lookup" => "changes.no_lookup",
+                "directory.no_record" => "changes.no_record",
+                _ => "changes.unavailable",
+            };
+        }
+        catch (OperationCanceledException) when (gone.IsCancellationRequested)
+        {
+            // The person has left the page.
+        }
+    }
+
+    private Task AskAgainAsync()
+    {
+        focus = true;
+        return CompareAsync();
+    }
+
+    private Task TakeAsync()
+    {
+        // The form gets these details, so they are not asked again.
+        taking = true;
+        End(Taken);
+        return OnTake.InvokeAsync(now);
+    }
+
+    private void End(string how) => (outcome, focus) = (how, true);
+
+    public void Dispose()
+    {
+        gone.Cancel();
+        gone.Dispose();
+    }
+}

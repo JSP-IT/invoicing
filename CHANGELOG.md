@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- **Timesheet** can ask which hours are on a draft or an issued invoice, and show what has not been invoiced yet.
+- **Changed customers on drafts**: a draft whose customer came from another app is compared with the details that the app has now. The
+  earlier and the current details are shown, also when the customer was merged into another, and the person takes them or keeps those
+  of the draft. Issued invoices never change and are not compared.
+
 ## [0.1.0] - 2027-01-01
 
 The first version.

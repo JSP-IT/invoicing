@@ -213,6 +213,7 @@ public sealed class SuiteEndpointTests(SsoOnlyFixture fixture) : IClassFixture<S
     [InlineData("/api/suite/feed?date=2027-02-10&tz=Europe/Helsinki", "items")]
     [InlineData("/api/suite/agenda?from=2027-02-10&to=2027-02-11&scope=all", "items")]
     [InlineData("/api/suite/notifications?since=2027-01-01T00:00:00Z", "kinds")]
+    [InlineData("/api/suite/invoiced-time?from=2027-01-01&to=2027-01-31", "items")]
     public async Task An_endpoint_checks_the_token_and_the_role_and_answers_in_both_languages(string url, string list)
     {
         Assert.Equal(HttpStatusCode.Unauthorized, (await GetAsync(url, null)).StatusCode);
