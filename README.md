@@ -7,7 +7,7 @@
 ![Blazor](https://img.shields.io/badge/Blazor-Server-512bd4)
 ![SQLite or PostgreSQL](https://img.shields.io/badge/SQLite%20or%20PostgreSQL-003b57)
 
-> **Not released yet.** Version 0.1.0 is being finished. It will be a part of
+> **Status: v0.1.0**, the first version. It is a part of
 > [Business Suite](https://github.com/JSP-IT/jsp-business-suite), and it also works on its own, as described below.
 
 In the user interface the application is called *Invoicing*, and *Laskutus* in Finnish. A self-hosted application for
@@ -110,7 +110,7 @@ POSTGRES_PASSWORD=change-me docker compose -f compose.yaml -f compose.postgres.y
 
 ### Ready-made image and packages
 
-There are none before the first release. After it, each [release](https://github.com/JSP-IT/invoicing/releases) will have an
+Each [release](https://github.com/JSP-IT/invoicing/releases) has an
 image `ghcr.io/jsp-it/invoicing:<version>` for `linux/amd64` and `linux/arm64`, and packages for Linux, Windows and macOS that
 include the .NET runtime.
 
@@ -191,9 +191,9 @@ How the modes work in the whole suite:
 
 ## Integrations with other JSP-IT applications
 
-Every integration is optional and off until its setting is given. **This side is tested against the suite's
-[integration contract](https://github.com/JSP-IT/jsp-business-suite/blob/main/docs/integration.md) with test doubles, but not yet
-against the other apps**, and some of them have not released their side.
+Every integration is optional and off until its setting is given. They follow the suite's
+[integration contract](https://github.com/JSP-IT/jsp-business-suite/blob/main/docs/integration.md) and need the versions of the
+other apps that are in Business Suite 0.20.0 or later.
 
 | Application | Integration | Data exchanged | Requirements |
 | --- | --- | --- | --- |

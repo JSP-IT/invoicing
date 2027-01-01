@@ -6,9 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-The first version, [0.1.0](#010---not-released-yet), has not been released yet.
+## [0.1.0] - 2027-01-01
 
-## [0.1.0] - Not released yet
+The first version.
 
 ### Added
 
@@ -30,3 +30,6 @@ The first version, [0.1.0](#010---not-released-yet), has not been released yet.
   draft for the first part of the club room renovation links to its quotation, project and customer.
 - **Isolated mode** without any outbound connections.
 - SQLite and PostgreSQL, Finnish and English, light and dark theme.
+
+[Unreleased]: https://github.com/JSP-IT/invoicing/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/JSP-IT/invoicing/releases/tag/v0.1.0
