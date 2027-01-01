@@ -103,12 +103,30 @@ public sealed partial class BrowserTests
             await page.ReloadAsync();
             await Expect(check).ToContainTextAsync("could not be compared with Customer Management right now");
             await Expect(page.Locator("#issue-button")).ToBeEnabledAsync();
+            // Each reason has its own words, and none of them stops the work.
+            apps.Answers[FakeApps.PartnersUrl] = (HttpStatusCode.Forbidden, "");
+            foreach (var (status, body, text) in new[]
+            {
+                (HttpStatusCode.Forbidden, "", "You do not have access to Customer Management"),
+                (HttpStatusCode.Unauthorized, "", "Sign in again with single sign-on"),
+                // Another customer than the one that was asked for, as an app that does not know the lookup gives.
+                (HttpStatusCode.OK, FakeApps.Customers, "The version of Customer Management is too old"),
+                (HttpStatusCode.OK, """{"contract": 1, "app": "customer-management", "name": "Customer Management", "items": []}""", "Customer Management did not give this customer"),
+            })
+            {
+                apps.Answers[FakeApps.CustomersUrl] = (status, body);
+                await check.GetByRole(AriaRole.Button, new() { Name = "Try again" }).ClickAsync();
+                await Expect(check).ToContainTextAsync(text);
+                await Expect(page.Locator("#issue-button")).ToBeEnabledAsync();
+            }
             apps.Answers[FakeApps.CustomersUrl] = (HttpStatusCode.OK, remaining.Replace("040 123 4567", "050 765 4321", StringComparison.Ordinal));
             await check.GetByRole(AriaRole.Button, new() { Name = "Try again" }).ClickAsync();
             await Expect(check).ToContainTextAsync("Now: 050 765 4321");
 
             // The person knows better, and goes on with what the draft has.
             await check.GetByRole(AriaRole.Link).ClickAsync();
+            // The page of the draft has the same button to keep the details, so the form must be there first.
+            await Expect(page.Locator("#take-changes")).ToBeEnabledAsync();
             await check.GetByRole(AriaRole.Button, new() { Name = "Keep the draft's details" }).ClickAsync();
             await Expect(check).ToContainTextAsync("The draft keeps the details it has.");
             await Expect(page.Locator("#take-changes")).ToHaveCountAsync(0);
