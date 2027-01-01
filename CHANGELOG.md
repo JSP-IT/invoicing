@@ -16,6 +16,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Fixed
 
 - The prices in the search of Price List Builder's items have at least two decimals: 125,50 EUR, not 125,5 EUR.
+- One hour entry and a payment term of one day are told in the singular: "Add 1 entry", "1 day from the date of the invoice".
 
 ## [0.1.0] - 2027-01-01
 

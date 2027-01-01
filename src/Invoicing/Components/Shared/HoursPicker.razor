@@ -92,7 +92,7 @@
             </fieldset>
         </div>
         <div class="form-actions">
-            <button type="button" class="btn btn-primary" id="h-add" disabled="@(chosen.Count == 0)" @onclick="AddAsync">@T["hours.add", chosen.Count, Formats.Number(Length(found.Entries.Where(e => chosen.Contains(e.Id)).Sum(e => e.Minutes)), Text.CurrentLanguage)]</button>
+            <button type="button" class="btn btn-primary" id="h-add" disabled="@(chosen.Count == 0)" @onclick="AddAsync">@T[chosen.Count == 1 ? "hours.add_one" : "hours.add", chosen.Count, Formats.Number(Length(found.Entries.Where(e => chosen.Contains(e.Id)).Sum(e => e.Minutes)), Text.CurrentLanguage)]</button>
         </div>
     }
 </section>
