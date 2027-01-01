@@ -225,7 +225,7 @@ public static partial class SuiteExportData
             Check(i.Currency == Invoice.Euro && Text.Languages.Contains(i.Language) && i.PaymentTermDays is >= 0 and <= 365 && i.Version > 0 && Utc(i.CreatedAt) && Utc(i.UpdatedAt)
                 && (i.DeliveryStart is not { } start || i.DeliveryDate >= start), $"{name}: a detail is not valid");
             Check(i.Rows.Count <= Invoice.MaxRows && i.Rows.All(r => r.DiscountPercent is >= 0m and <= 100m && r.VatRate is null or (> 0m and <= 100m) && (r.VatKind == VatKind.Rate || r.VatRate is null)
-                && r.Hours.All(h => SuiteIds.IsApp(h.App) && SuiteIds.IsId(h.EntryId) && h.EntryVersion > 0 && h.Minutes > 0 && (h.ReleasedAt is not { } freed || Utc(freed)))), $"{name}: a row is not valid");
+                && r.Hours.All(h => SuiteIds.IsApp(h.App) && SuiteIds.IsId(h.EntryId) && h.EntryVersion > 0 && (h.App == SuiteJourneys.App ? h.Minutes == 0 : h.Minutes > 0) && (h.ReleasedAt is not { } freed || Utc(freed)))), $"{name}: a row is not valid");
             Check(i.Net == i.VatTotals.Sum(v => v.Net) && i.Vat == i.VatTotals.Sum(v => v.Vat) && i.Gross == i.Net + i.Vat, $"{name}: the totals do not fit together");
             var isCredit = i.Kind == InvoiceKind.CreditNote;
             Check(isCredit ? i.Gross <= 0m && i.Credits is { } credits && byId.GetValueOrDefault(credits) is { Kind: InvoiceKind.Invoice, Status: InvoiceStatus.Issued } original && i.Sequence > original.Sequence

@@ -208,6 +208,7 @@ other apps that are in Business Suite 0.20.0 or later.
 | Customer Management, Quotation Calculator, Contract Reminder | Customers, to this app | Name, business ID, contact and billing details, payment term and a link | `SUITE_DIRECTORY_URL`, a role in the app |
 | Price List Builder | Items, to this app | Name, unit, price and VAT rate | `SUITE_CATALOG_URL`, a role in Price List Builder |
 | Timesheet | Approved billable hours, to this app | Day, length, description, the person's name, project and customer. No prices | `SUITE_BILLABLE_TIME_URL`, the role of supervisor or administrator in Timesheet |
+| Mileage Tracker | Journeys made for customers and projects, to this app, in a file that a person moves | Day, route, purpose, distance, customer and project. No prices, and nothing of the vehicle or the driver's compensation | A Mileage Tracker with *Journeys for invoices*. No setting |
 | Timesheet | Hours that are on an invoice, from this app | Which entries are on a draft or an issued invoice, and the invoice's number, customer and link. No amounts, and no names of people | A Timesheet that asks for it: its setting `SUITE_INVOICED_TIME_URL`, a role here |
 | Project Management | Projects, to this app | Name, code, customer, hourly rate and a link | `SUITE_PROJECTS_URL`, a role in Project Management |
 | Project Management | Invoices of a project, from this app | Only sums | Its setting `SUITE_PROJECT_INVOICES_URL`, a role here |
@@ -218,6 +219,13 @@ other apps that are in Business Suite 0.20.0 or later.
 **Example of the hours**: an editor writes a draft, chooses *Add hours*, picks the approved hours of the project for January and
 gives the price of an hour. The hours become rows. Before the invoice is issued, Timesheet is asked whether they are still approved
 and unchanged. The same hours cannot be on two invoices.
+
+**Example of the journeys**: a technician records the journeys in Mileage Tracker with their customers and projects. At the end of
+the month the technician chooses *Journeys for invoices* there and gives the file to the one who invoices. The editor chooses *Add journeys* in a draft
+and picks the file. The journeys of the invoice's project or customer are shown first, each with the invoice that it is on already. The editor chooses
+journeys and gives the price of a kilometre without VAT, which is what the customer pays. The same file works for every customer of the month. The journeys
+are not checked again before the invoice is issued, because Mileage Tracker has no server to ask. The format is in
+[the suite's contract](https://github.com/JSP-IT/jsp-business-suite/blob/main/docs/integration.md#journeys-for-invoices).
 
 **When a customer has changed**: a draft keeps its own copy of the customer. When an editor opens a draft whose customer came from
 another app, the details are compared with that app. If they are no longer the same, or the customer has been merged into another, the
@@ -255,8 +263,8 @@ With [single sign-on](#single-sign-on), the application can be a part of
   the suite too.
 - **Who owns the data**: this app owns the invoices, and tells the others only what they ask. A customer, an item, a project or an
   hour belongs to the app it came from; here is a copy and a link. This app never writes to another app.
-- **Billing the same hours once** is the job of this app. Each row keeps the ids and versions of its hours. A deleted draft frees
-  them, and a credit note frees the hours of a row that is credited in full only when you ask for it.
+- **Billing the same hours and journeys once** is the job of this app. Each row keeps the ids and versions of its hours or journeys. A
+  deleted draft frees them, and a credit note frees those of a row that is credited in full only when you ask for it.
 - **When the other side is away or isolated**: see [When something is not available](#when-something-is-not-available).
 
 How the apps of the suite work together:

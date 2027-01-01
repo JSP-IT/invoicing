@@ -349,7 +349,7 @@ records are never changed.
 | `data.settings` | `seller`, `timeZone`, `paymentTermDays`, `numberPrefix`, `nextNumber` |
 | `data.vatRates` | `rate`, `validFrom`, `validTo` |
 | `data.customers` | As on the customers page, with the link to another app in `source` |
-| `data.invoices` | Drafts, invoices and credit notes with `buyer`, `seller`, `rows` (with their `hours`), `vatTotals`, `payments` (also the removed ones), the `requests` that made drafts, and `pdf`: the file of an issued invoice in Base64 with its `sha256` |
+| `data.invoices` | Drafts, invoices and credit notes with `buyer`, `seller`, `rows` (with their `hours`, which also have the journeys of Mileage Tracker, with `minutes` 0), `vatTotals`, `payments` (also the removed ones), the `requests` that made drafts, and `pdf`: the file of an issued invoice in Base64 with its `sha256` |
 | `data.audit` | The audit log, except the exports, imports and example data of this installation |
 
 Passwords, sessions, single sign-on subjects, roles and example data are never in it. **The document contains personal

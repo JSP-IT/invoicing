@@ -51,11 +51,12 @@ internal static class Organisation
         form.Project = new() { App = "project-management", Id = "project:5", Title = "Website renewal", Url = "https://projects.old.example/projects/5" };
         form.Rows[0].Quantity = RowForm.Text(7.5m);
         form.Rows[0].Hours = [new() { App = "timesheet", EntryId = "entry:a", EntryVersion = 3, Date = new(2027, 1, 11), Minutes = 450 }];
+        form.Rows[1].Hours = [new() { App = "mileage-tracker", EntryId = "c2d4-1", EntryVersion = 2, Date = new(2027, 1, 11) }];
         var first = await app.IssuedAsync(eero, form, new(new Dictionary<(string, string), int> { [("timesheet", "entry:a")] = 3 }));
         await app.Invoices.AddPaymentAsync(eero, first.Id, Today, 100m, "First");
         await app.Invoices.AddPaymentAsync(eero, first.Id, Today, 50m, "Wrong");
         await app.Invoices.RemovePaymentAsync(ada, first.Id, (await app.GetAsync(eero, first.Id)).Payments.MaxBy(p => p.Id)!.Id, "Of another invoice");
-        await app.Invoices.CreditAsync(eero, first.Id, [new(first.Rows.Single(r => r.Hours.Count > 0).Id, 465m)], "Made again", freeHours: true);
+        await app.Invoices.CreditAsync(eero, first.Id, [new(first.Rows.Single(r => r.Hours.Exists(h => h.App == "timesheet")).Id, 465m)], "Made again", freeHours: true);
         var draft = await app.Invoices.SaveDraftAsync(eero, null, 0, Form(1m));
         await using (var db = await app.DbAsync())
         {
