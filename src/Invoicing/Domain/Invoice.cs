@@ -310,8 +310,8 @@ public sealed class InvoiceVat
 }
 
 /// <summary>
-/// A time entry of another app on a row. An entry can be on one live invoice at a time, which a unique index keeps. A
-/// deleted draft frees it, and a credit note only when the person chose so.
+/// A time entry or a journey of another app on a row. It can be on one live invoice at a time, which a unique index keeps.
+/// A deleted draft frees it, and a credit note only when the person chose so.
 /// </summary>
 public sealed class HourClaim
 {
@@ -330,6 +330,7 @@ public sealed class HourClaim
 
     public DateOnly Date { get; set; }
 
+    /// <summary>The length of a time entry. 0 for a journey, whose kilometres are the quantity of its row.</summary>
     public int Minutes { get; set; }
 
     public DateTime? ReleasedUtc { get; set; }

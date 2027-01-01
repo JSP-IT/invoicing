@@ -140,7 +140,7 @@
                         }
                         @if (row.Hours.Count > 0)
                         {
-                            <span> · @T["row.hours", row.Hours.Count, SuiteApps.Name(row.Hours[0].App, Text.CurrentLanguage)]</span>
+                            <span> · @T[row.Hours[0].App != SuiteJourneys.App ? "row.hours" : row.Hours.Count == 1 ? "row.journey" : "row.journeys", row.Hours.Count, SuiteApps.Name(row.Hours[0].App, Text.CurrentLanguage)]</span>
                         }
                         @if (row.FromSource)
                         {
@@ -165,6 +165,7 @@
             {
                 <button type="button" class="btn btn-secondary" id="add-hours" aria-expanded="@(tool == Tool.Hours ? "true" : "false")" @onclick="() => Open(Tool.Hours)">@T["edit.add_hours"]</button>
             }
+            <button type="button" class="btn btn-secondary" id="add-journeys" aria-expanded="@(tool == Tool.Journeys ? "true" : "false")" @onclick="() => Open(Tool.Journeys)">@T["edit.add_journeys"]</button>
         </div>
         @if (tool == Tool.Catalog)
         {
@@ -172,7 +173,11 @@
         }
         else if (tool == Tool.Hours)
         {
-            <HoursPicker Project="form.Project" Chosen="TakenHere" OnPick="AddHours" />
+            <HoursPicker Project="form.Project" Chosen="TakenHere(SuiteTime.App)" OnPick="AddPriced" />
+        }
+        else if (tool == Tool.Journeys)
+        {
+            <JourneyPicker Project="form.Project" Customer="form.BuyerSource" Chosen="TakenHere(SuiteJourneys.App)" OnPick="AddPriced" />
         }
         @if (registered && form.Rows.Exists(r => r.VatKind == VatKind.Exempt))
         {
@@ -203,6 +208,7 @@
         None,
         Catalog,
         Hours,
+        Journeys,
     }
 
     private InvoiceForm? form;
@@ -223,7 +229,7 @@
 
     private string Heading => T[Id is null ? "edit.new" : "edit.title"];
 
-    private HashSet<string> TakenHere => [.. form!.Rows.SelectMany(r => r.Hours).Where(h => h.App == SuiteTime.App).Select(h => h.EntryId)];
+    private HashSet<string> TakenHere(string app) => [.. form!.Rows.SelectMany(r => r.Hours).Where(h => h.App == app).Select(h => h.EntryId)];
 
     protected override Task OnInitializedAsync() => TryAsync(async actor =>
     {
@@ -266,17 +272,18 @@
         form!.Rows.Add(row);
     }
 
-    private void AddHours((List<RowForm> Rows, decimal Rate) hours)
+    /// <summary>Adds rows of hours or journeys, with the VAT of a new row.</summary>
+    private void AddPriced((List<RowForm> Rows, decimal Rate) found)
     {
         DropEmpty();
-        foreach (var row in hours.Rows)
+        foreach (var row in found.Rows)
         {
             var like = NewRow(form!);
             (row.VatKind, row.VatRate) = (like.VatKind, like.VatRate);
             if (form!.PricesIncludeVat && row.VatRate is { } rate)
             {
-                // The hourly rate is without VAT.
-                row.UnitPrice = RowForm.Text(InvoiceMath.WithVat(hours.Rate, rate));
+                // The price that was given is without VAT.
+                row.UnitPrice = RowForm.Text(InvoiceMath.WithVat(found.Rate, rate));
             }
             form.Rows.Add(row);
         }

@@ -4,6 +4,7 @@ using Invoicing.Data;
 using Invoicing.Domain;
 using Invoicing.Localization;
 using Invoicing.Reports;
+using Invoicing.Suite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Invoicing.Work;
@@ -92,7 +93,7 @@ public sealed class InvoiceService(IDbContextFactory<InvoicingDbContext> dbFacto
         return await db.AuditEntries.AsNoTracking().Where(a => a.Target == target).OrderByDescending(a => a.Id).Take(100).ToListAsync(ct);
     }
 
-    /// <summary>Which of the time entries are on a live invoice, with the invoice.</summary>
+    /// <summary>Which of the time entries or journeys are on a live invoice, with the invoice.</summary>
     public async Task<Dictionary<string, Invoice>> ClaimedAsync(Actor actor, string app, IReadOnlyCollection<string> entries, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(actor);
@@ -516,7 +517,8 @@ public sealed class InvoiceService(IDbContextFactory<InvoicingDbContext> dbFacto
     /// <summary>Refuses hours that are no longer approved or have changed, and hours that nobody has checked.</summary>
     private static void CheckHours(Invoice invoice, HoursCheck? check)
     {
-        var hours = invoice.Rows.SelectMany(r => r.Hours).ToList();
+        // Journeys came in a file, so there is no app to ask.
+        var hours = invoice.Rows.SelectMany(r => r.Hours).Where(h => h.App != SuiteJourneys.App).ToList();
         if (hours.Count == 0 || check is { Unchecked: true })
         {
             return;

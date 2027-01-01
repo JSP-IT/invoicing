@@ -1,0 +1,224 @@
+@inherits WorkPage
+@inject InvoiceService Invoices
+
+@* The journeys of a file of Mileage Tracker as rows. Journeys that are on an invoice already cannot be chosen. *@
+<section class="card card-body stack" aria-labelledby="j-title">
+    <h2 id="j-title">@T["journeys.title"]</h2>
+    @if (Message is not null)
+    {
+        <div class="alert alert-error" role="alert">@Message</div>
+    }
+    <div class="field">
+        <label for="j-file">@T["journeys.file"]</label>
+        <InputFile id="j-file" class="input" accept=".json,application/json" OnChange="ReadAsync" />
+        <span class="hint">@T["journeys.file_hint", SuiteApps.Name(SuiteJourneys.App, Text.CurrentLanguage)]</span>
+    </div>
+    <div role="status">
+        @if (file?.Problem is { } problem)
+        {
+            <p class="alert alert-error">@T[problem, file.Where]</p>
+        }
+        else if (file is { Journeys.Count: 0 })
+        {
+            <p class="hint">@T["journeys.none"]</p>
+        }
+        else if (file is not null)
+        {
+            <p class="hint">@T["journeys.period", Formats.Date(file.From), Formats.Date(file.To), file.Journeys.Count]</p>
+        }
+        @if (Matching.Count > MaxShown)
+        {
+            <p class="hint">@T["journeys.more", MaxShown]</p>
+        }
+    </div>
+    @if (file is { Journeys.Count: > 0 })
+    {
+        <div class="field">
+            <label for="j-target">@T["journeys.of"]</label>
+            <select id="j-target" class="input" value="@target" @onchange="ChooseTarget">
+                <option value="">@T["journeys.all", file.Journeys.Count]</option>
+                @foreach (var (key, title, count) in Targets)
+                {
+                    <option value="@key">@title (@count)</option>
+                }
+            </select>
+        </div>
+        <div class="table-wrap">
+            <table class="table table-compact" id="j-found">
+                <thead>
+                    <tr>
+                        <th scope="col"><input type="checkbox" aria-label="@T["journeys.choose_all"]" checked="@(chosen.Count > 0 && chosen.Count == Free.Count())" @onchange="ChooseAll" /></th>
+                        <th scope="col">@T["invoice.date"]</th>
+                        <th scope="col">@T["journeys.journey"]</th>
+                        <th scope="col">@T["invoice.customer"]</th>
+                        <th scope="col">@T["invoice.project"]</th>
+                        <th scope="col" class="num">@T["journeys.length"]</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var journey in Shown)
+                    {
+                        <tr>
+                            <td>
+                                @if (!taken.ContainsKey(journey.Id) && !Chosen.Contains(journey.Id))
+                                {
+                                    <input type="checkbox" aria-label="@T["journeys.choose", Formats.Date(journey.Date), journey.Origin, journey.Destination]" checked="@chosen.Contains(journey.Id)" @onchange="e => Choose(journey.Id, e.Value is true)" />
+                                }
+                            </td>
+                            <td class="nowrap">@Formats.Date(journey.Date)</td>
+                            <td>
+                                @journey.Origin – @journey.Destination
+                                @if (journey.Purpose.Length > 0)
+                                {
+                                    <div class="small muted">@journey.Purpose</div>
+                                }
+                                @if (taken.TryGetValue(journey.Id, out var invoice))
+                                {
+                                    <div class="small">@T["hours.taken"] <a href="/invoices/@invoice.Id">@(invoice.Number ?? T["list.draft"])</a></div>
+                                }
+                                else if (Chosen.Contains(journey.Id))
+                                {
+                                    <div class="small muted">@T["hours.here"]</div>
+                                }
+                            </td>
+                            <td>@journey.Customer?.Name</td>
+                            <td>@journey.Project?.Name</td>
+                            <td class="num">@Formats.Number(Length(journey.Meters), Text.CurrentLanguage) km</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (OfSomeoneElse)
+        {
+            <p class="alert alert-warn" id="j-other" role="status">@T["journeys.other_customer"]</p>
+        }
+        <div class="form-grid">
+            <div class="field">
+                <label for="j-price">@T["journeys.price"]</label>
+                <input id="j-price" class="input" inputmode="decimal" maxlength="20" @bind="price" />
+                <span class="hint">@T["journeys.price_hint"]</span>
+            </div>
+            <fieldset class="stack-sm">
+                <legend>@T["hours.rows"]</legend>
+                <label class="check"><input type="radio" name="j-rows" checked="@(!combined)" @onchange="() => combined = false" /> <span>@T["journeys.rows_each"]</span></label>
+                <label class="check"><input type="radio" name="j-rows" id="j-combined" checked="@combined" @onchange="() => combined = true" /> <span>@T["hours.rows_one"]</span></label>
+            </fieldset>
+        </div>
+        <div class="form-actions">
+            <button type="button" class="btn btn-primary" id="j-add" disabled="@(chosen.Count == 0)" @onclick="AddAsync">@T[chosen.Count == 1 ? "journeys.add_one" : "journeys.add", chosen.Count, Formats.Number(Length(Picked.Sum(j => j.Meters)), Text.CurrentLanguage)]</button>
+        </div>
+    }
+</section>
+
+@code {
+    /// <summary>More rows than this would only be in the way, and an invoice cannot have more.</summary>
+    private const int MaxShown = Invoice.MaxRows;
+
+    private readonly HashSet<string> chosen = new(StringComparer.Ordinal);
+    private Dictionary<string, Invoice> taken = [];
+    private JourneyFile? file;
+    private string target = "";
+    private string? price;
+    private bool combined;
+
+    /// <summary>The project of the invoice, and its customer in another app. Their journeys are shown first.</summary>
+    [Parameter]
+    public RecordRef Project { get; set; } = new();
+
+    [Parameter]
+    public RecordRef Customer { get; set; } = new();
+
+    /// <summary>The journeys that are on the rows of this draft already.</summary>
+    [Parameter]
+    public IReadOnlySet<string> Chosen { get; set; } = new HashSet<string>();
+
+    [Parameter]
+    public EventCallback<(List<RowForm> Rows, decimal Rate)> OnPick { get; set; }
+
+    private List<CustomerJourney> Matching => file is null ? [] : [.. file.Journeys.Where(j => target.Length == 0 || Key('c', j.Customer) == target || Key('p', j.Project) == target).OrderBy(j => j.Date)];
+
+    private IEnumerable<CustomerJourney> Shown => Matching.Take(MaxShown);
+
+    private IEnumerable<CustomerJourney> Free => Shown.Where(j => !taken.ContainsKey(j.Id) && !Chosen.Contains(j.Id));
+
+    private IEnumerable<CustomerJourney> Picked => Shown.Where(j => chosen.Contains(j.Id));
+
+    /// <summary>The customers and projects of the file, each with how many journeys it has.</summary>
+    private IEnumerable<(string Key, string Title, int Count)> Targets => Group('c', j => j.Customer).Concat(Group('p', j => j.Project));
+
+    /// <summary>The same app knows both customers, so this cannot be only another name of the same one.</summary>
+    private bool OfSomeoneElse => Customer.IsSet && Picked.Any(j => j.Customer is { } other && other.App == Customer.App && other.Id != Customer.Id);
+
+    private IEnumerable<(string Key, string Title, int Count)> Group(char kind, Func<CustomerJourney, TimeTarget?> of) =>
+        file!.Journeys.Select(of).OfType<TimeTarget>().GroupBy(t => Key(kind, t)!).Select(g => (g.Key, g.First().Name, g.Count())).OrderBy(g => g.Name, StringComparer.CurrentCulture);
+
+    private static string? Key(char kind, TimeTarget? of) => of is null ? null : $"{kind}:{of.App}/{of.Id}";
+
+    private static string Key(char kind, RecordRef of) => $"{kind}:{of.App}/{of.Id}";
+
+    private Task ReadAsync(InputFileChangeEventArgs e) => TryAsync(async actor =>
+    {
+        chosen.Clear();
+        (taken, target) = ([], "");
+        if (e.File.Size > SuiteJourneys.MaxBytes)
+        {
+            file = JourneyFile.Refused("journeys.too_large");
+            return;
+        }
+        using var content = new MemoryStream();
+        await using (var stream = e.File.OpenReadStream(SuiteJourneys.MaxBytes))
+        {
+            await stream.CopyToAsync(content);
+        }
+        var read = SuiteJourneys.Read(content.ToArray());
+        taken = await Invoices.ClaimedAsync(actor, SuiteJourneys.App, [.. read.Journeys.Select(j => j.Id)]);
+        file = read;
+        target = new[] { Key('p', Project), Key('c', Customer) }.FirstOrDefault(k => Targets.Any(t => t.Key == k)) ?? "";
+    });
+
+    private void ChooseTarget(ChangeEventArgs e)
+    {
+        chosen.Clear();
+        target = (string?)e.Value ?? "";
+    }
+
+    private void Choose(string id, bool on) => _ = on ? chosen.Add(id) : chosen.Remove(id);
+
+    private void ChooseAll(ChangeEventArgs e)
+    {
+        chosen.Clear();
+        if (e.Value is true)
+        {
+            chosen.UnionWith(Free.Select(f => f.Id));
+        }
+    }
+
+    private Task AddAsync() => TryAsync(async _ =>
+    {
+        if (!Input.TryNumber(price, 4, out var perKm) || perKm < 0m)
+        {
+            throw new WorkException("journeys_price");
+        }
+        var journeys = Picked.ToList();
+        RowForm Row(string name, string description, IReadOnlyCollection<CustomerJourney> of) => new()
+        {
+            Name = Cut(name, InvoiceRow.NameMaxLength),
+            Description = description,
+            Quantity = RowForm.Text(Length(of.Sum(j => j.Meters))),
+            Unit = "km",
+            UnitPrice = RowForm.Text(perKm),
+            Hours = [.. of.Select(j => new HourClaim { App = SuiteJourneys.App, EntryId = j.Id, EntryVersion = j.Version, Date = j.Date })],
+        };
+        List<RowForm> rows = combined
+            ? [Row(T["journeys.combined"], T["journeys.combined_text", Formats.Date(journeys[0].Date), Formats.Date(journeys[^1].Date), journeys.Count], journeys)]
+            : [.. journeys.Select(j => Row(T["journeys.row", j.Origin, j.Destination], j.Purpose.Length > 0 ? $"{Formats.Date(j.Date)}, {j.Purpose}" : Formats.Date(j.Date), [j]))];
+        chosen.Clear();
+        await OnPick.InvokeAsync((rows, perKm));
+    });
+
+    /// <summary>In kilometres, to a metre.</summary>
+    private static decimal Length(long meters) => meters / 1000m;
+
+    private static string Cut(string text, int max) => text.Length <= max ? text : text[..max];
+}

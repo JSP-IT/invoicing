@@ -60,9 +60,9 @@
                 else
                 {
                     <p>@T[Invoice.IsDemo ? "issue.demo_text" : "issue.text"]</p>
-                    @if (Hours > 0)
+                    @if (Hours.Count > 0)
                     {
-                        <p class="hint">@T["issue.hours", Hours]</p>
+                        <p class="hint">@T["issue.hours", Hours.Count]</p>
                     }
                     @if (askUnchecked)
                     {
@@ -117,7 +117,7 @@
                                     }
                                     @if (row.Hours.Count > 0)
                                     {
-                                        <div class="small muted">@T["row.hours", row.Hours.Count, row.Hours[0].App == SuiteTime.App ? SuiteApps.Name(SuiteTime.App, Text.CurrentLanguage) : row.Hours[0].App]@(row.Hours.Exists(h => h.ReleasedUtc is not null) ? " " + T["row.hours_freed"] : "")</div>
+                                        <div class="small muted">@T[row.Hours[0].App != SuiteJourneys.App ? "row.hours" : row.Hours.Count == 1 ? "row.journey" : "row.journeys", row.Hours.Count, SuiteApps.Name(row.Hours[0].App, Text.CurrentLanguage)]@(row.Hours.Exists(h => h.ReleasedUtc is not null) ? " " + T["row.hours_freed"] : "")</div>
                                     }
                                     @if (view.CreditedByRow.TryGetValue(row.Id, out var credited))
                                     {
@@ -295,7 +295,8 @@
 
     private Invoice Invoice => view!.Invoice;
 
-    private int Hours => Invoice.Rows.Sum(r => r.Hours.Count);
+    /// <summary>The hours that are checked with their app. Journeys came in a file, so there is nobody to ask.</summary>
+    private List<HourClaim> Hours => [.. Invoice.Rows.SelectMany(r => r.Hours).Where(h => h.App != SuiteJourneys.App)];
 
     private bool CanCredit => Invoice is { IsDraft: false, Kind: InvoiceKind.Invoice, Settlement: not Settlement.Credited };
 
@@ -318,7 +319,7 @@
 
     private async Task IssueAsync()
     {
-        var hours = Invoice.Rows.SelectMany(r => r.Hours).ToList();
+        var hours = Hours;
         HoursCheck? check = null;
         if (hours.Count > 0)
         {

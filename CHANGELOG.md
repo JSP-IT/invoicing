@@ -12,6 +12,10 @@ All notable changes to this project are documented in this file. The format is b
   tells which of them are on a draft or an issued invoice. A deleted draft or a full credit frees the payment for a new invoice.
 - **Cashflow Planner** can take the payments recorded on invoices to its actual payments. `GET /api/suite/recorded-payments` tells
   them, each with an id that never changes. A payment that is removed here is no longer there.
+- **Journeys of Mileage Tracker** become rows of an invoice. *Add journeys* reads a file that Mileage Tracker makes of the journeys
+  for customers and projects, and the person chooses the journeys and gives the price of a kilometre. A journey can be on one invoice at a
+  time, and the page tells on which one it is. A deleted draft frees it, and so does a full credit when asked. The file has nothing of the driver's own
+  compensation. No setting is needed.
 - The cash flow forecast is told which payment of a contract an invoice is for (`item` in `covers`), so that an invoice for January
   takes the place of January and not of the next payment.
 
