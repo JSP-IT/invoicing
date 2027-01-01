@@ -27,7 +27,7 @@
             {
                 var row = item.Row(PricesIncludeVat, VatRegistered);
                 <li class="list-item">
-                    <span><strong>@item.Name</strong> <span class="hint">@item.List · @Formats.Number(item.Price, Text.CurrentLanguage) @item.Currency@(item.Unit.Length > 0 ? " / " + item.Unit : "") · @T[item.VatIncluded ? "catalog.vat_included" : "catalog.vat_excluded"]</span></span>
+                    <span><strong>@item.Name</strong> <span class="hint">@item.List · @Formats.Price(item.Price, item.Currency, Text.CurrentLanguage)@(item.Unit.Length > 0 ? " / " + item.Unit : "") · @T[item.VatIncluded ? "catalog.vat_included" : "catalog.vat_excluded"]</span></span>
                     @if (row is not null)
                     {
                         <button type="button" class="btn btn-ghost btn-sm" aria-label="@T["catalog.add_named", item.Name]" @onclick="() => OnPick.InvokeAsync(row)">@T["catalog.add"]</button>

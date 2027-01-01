@@ -5,6 +5,9 @@ namespace Invoicing.Localization;
 /// <summary>Date and time formats, for the current language or a given one (emails and reports).</summary>
 public static class Formats
 {
+    /// <summary>At least two decimals, and up to four when the price has them.</summary>
+    private const string PriceFormat = "#,0.00##";
+
     private static string Current => Text.CurrentLanguage;
 
     private static bool Finnish(string language) => Text.Normalize(language) == "fi";
@@ -30,7 +33,11 @@ public static class Formats
     public static string Money(decimal amount, string language) => Euros(amount, "N2", language);
 
     /// <summary>A unit price: like money, with up to four decimals when it has them.</summary>
-    public static string Price(decimal price, string language) => Euros(price, "#,0.00##", language);
+    public static string Price(decimal price, string language) => Euros(price, PriceFormat, language);
+
+    /// <summary>A unit price of another app in its own currency: "125,50 EUR" or "0.1234 SEK".</summary>
+    public static string Price(decimal price, string currency, string language) =>
+        $"{price.ToString(PriceFormat, Text.Culture(language)).Replace('-', '\u2212')} {currency}";
 
     private static string Euros(decimal amount, string format, string language)
     {
