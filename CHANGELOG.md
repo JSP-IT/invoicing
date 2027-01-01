@@ -13,6 +13,10 @@ All notable changes to this project are documented in this file. The format is b
   earlier and the current details are shown, also when the customer was merged into another, and the person takes them or keeps those
   of the draft. Issued invoices never change and are not compared.
 
+### Fixed
+
+- The prices in the search of Price List Builder's items have at least two decimals: 125,50 EUR, not 125,5 EUR.
+
 ## [0.1.0] - 2027-01-01
 
 The first version.

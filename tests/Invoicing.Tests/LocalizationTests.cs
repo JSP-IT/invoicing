@@ -50,6 +50,19 @@ public sealed partial class LocalizationTests
         Assert.All(Enum.GetNames<UserRole>(), n => Assert.Contains("role." + n.ToLowerInvariant(), texts));
     }
 
+    [Theory]
+    [InlineData("125.5", "125,50 EUR", "125.50 EUR")]
+    [InlineData("5", "5,00 EUR", "5.00 EUR")]
+    [InlineData("0.1234", "0,1234 EUR", "0.1234 EUR")]
+    [InlineData("0.125", "0,125 EUR", "0.125 EUR")]
+    [InlineData("1234.50", "1\u00a0234,50 EUR", "1,234.50 EUR")]
+    [InlineData("-2.5", "\u22122,50 EUR", "\u22122.50 EUR")]
+    public void A_price_of_another_app_has_at_least_two_decimals(string price, string finnish, string english)
+    {
+        var value = decimal.Parse(price, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal((finnish, english), (Formats.Price(value, "EUR", "fi"), Formats.Price(value, "EUR", "en")));
+    }
+
     private static string Source([CallerFilePath] string file = "") => Path.Combine(Path.GetDirectoryName(file)!, "..", "..", "src", "Invoicing");
 
     [GeneratedRegex(@"\{\d+\}")]
