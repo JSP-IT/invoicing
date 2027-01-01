@@ -348,6 +348,7 @@ fieldset:disabled:not(.ready) { opacity: 0.75; }
 .timeline li { display: grid; gap: 0.1rem; position: relative; }
 .timeline li::before { content: ""; position: absolute; left: -1.33rem; top: 0.35rem; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--accent); }
 h2 + .facts, h2 + .timeline { margin-top: 0.75rem; }
+div + .facts { margin-top: 0.5rem; }
 .timeline-when { color: var(--ink-3); }
 .removed { text-decoration: line-through; color: var(--ink-3); }
 

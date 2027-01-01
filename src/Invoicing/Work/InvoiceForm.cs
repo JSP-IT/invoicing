@@ -1,6 +1,7 @@
 using System.Globalization;
 using Invoicing.Core;
 using Invoicing.Domain;
+using Invoicing.Suite;
 
 namespace Invoicing.Work;
 
@@ -55,6 +56,17 @@ public sealed class InvoiceForm
             Address = customer.Address,
             BillingAddress = customer.BillingAddress,
         };
+    }
+
+    /// <summary>
+    /// Takes the details that the other app has of the customer now, and its record, which is another one after a merge. The
+    /// payment term is this invoice's own, and the customer of the register is not touched.
+    /// </summary>
+    public void Take(DirectoryCustomer now)
+    {
+        ArgumentNullException.ThrowIfNull(now);
+        Buyer = BuyerDetails.Current(Buyer, now);
+        BuyerSource = new() { App = now.App, Id = now.Id, Title = now.Name, Url = now.Url };
     }
 
     public static InvoiceForm Of(Invoice invoice)

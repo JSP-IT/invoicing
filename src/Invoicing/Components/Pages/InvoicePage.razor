@@ -69,6 +69,10 @@
                         <label class="check"><input id="issue-unchecked" type="checkbox" @bind="issueUnchecked" /> <span>@T["issue.unchecked"]</span></label>
                     }
                 }
+                @if (!Invoice.IsDemo)
+                {
+                    <BuyerCheck Buyer="Invoice.Buyer" Source="Invoice.BuyerSource" EditUrl="@($"/invoices/{Id}/edit")" />
+                }
                 <div class="form-actions">
                     @if (problems.Count == 0)
                     {

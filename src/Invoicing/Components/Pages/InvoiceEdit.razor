@@ -41,6 +41,10 @@
         {
             <CustomerSearch Label="@T["directory.find"]" OnPick="TakeCustomer" />
         }
+        @if (!isDemo)
+        {
+            <BuyerCheck Buyer="form.Buyer" Source="form.BuyerSource" InRegister="form.CustomerId is not null" OnTake="now => form.Take(now)" />
+        }
         <div class="form-grid">
             <div class="field"><label for="e-name">@T["customer.name"]</label><input id="e-name" class="input" maxlength="200" @bind="form.Buyer.Name" /></div>
             <div class="field"><label for="e-business">@T["customer.business_id"]</label><input id="e-business" class="input" maxlength="50" @bind="form.Buyer.BusinessId" /></div>
@@ -207,6 +211,7 @@
     private DateOnly today;
     private bool registered;
     private bool register;
+    private bool isDemo;
     private int version;
     private Tool tool;
 
@@ -242,7 +247,7 @@
         {
             throw new WorkException("invoice_locked");
         }
-        (form, version) = (InvoiceForm.Of(invoice), invoice.Version);
+        (form, version, isDemo) = (InvoiceForm.Of(invoice), invoice.Version, invoice.IsDemo);
     });
 
     /// <summary>A new row has the highest rate in force, which is the general one.</summary>
